@@ -1,0 +1,74 @@
+"""SSH transport for the studio."""
+
+import re
+import json
+import shlex
+import hashlib
+import subprocess
+from pathlib import Path
+
+
+STUDIO = Path(__file__).resolve().parent
+
+
+class Link:
+    """Use an existing, trusted SSH host without copying credentials."""
+
+    def __init__(self, host: str) -> None:
+        """Keep host and script arguments separate from shell input."""
+        self.ssh = [
+            "ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=5",
+            "-oServerAliveInterval=10",
+            "-oServerAliveCountMax=3",
+            "--",
+            host,
+        ]
+        self.remote = (STUDIO / "remote.py").read_text()
+
+    def install(self, action: str, package: str | None) -> None:
+        """Send just the installer and the capture module."""
+        script = (STUDIO / "install.py").read_text()
+        module = STUDIO.parent / "src/reachy_mini_conversation_app/podcast.py"
+        args = ["python3", "-c", script, action]
+        if package:
+            args.append(package)
+        subprocess.run(
+            [*self.ssh, shlex.join(args)],
+            input=json.dumps(
+                {"podcast": module.read_text(), "camera": module.with_name("podcast_camera.py").read_text()}
+            ).encode(),
+            check=True,
+            timeout=120,
+        )
+
+    def control(self, action: str, episode: str) -> dict:
+        """Exchange a single request and a JSON response."""
+        command = shlex.join(["python3", "-c", self.remote, action, episode])
+        result = subprocess.run(
+            [*self.ssh, command], capture_output=True, timeout=300 if action == "stop" else 15, text=True
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "SSH failed")
+        return json.loads(result.stdout)
+
+    def download(self, episode: str, target: Path, expected: str) -> None:
+        """Replace the local copy only after verifying the full transfer."""
+        if not re.fullmatch("[a-f0-9]{32}", episode):
+            raise ValueError("Invalid episode")
+        if target.name not in ("Reachy.wav", "Reachy.mp4"):
+            raise ValueError("Invalid media filename")
+        partial = target.with_suffix(target.suffix + ".partial")
+        with partial.open("wb") as stream:
+            subprocess.run(
+                [*self.ssh, f"cat ~/.local/share/reachy-podcast/{episode}/{target.name}"],
+                stdout=stream,
+                check=True,
+                timeout=3600,
+            )
+        with partial.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                raise OSError("Unvollständige Übertragung. Export erneut versuchen.")
+        partial.replace(target)

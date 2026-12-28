@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reachy Podcast Studio</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{color:#202c28;background:#edece5;font:16px/1.45 "Avenir Next","Trebuchet MS",sans-serif;--line:#c9ccc3;--orange:#ff6939}
+body{margin:0}main{width:min(730px,92%);margin:clamp(22px,6vh,80px) auto}
+header,section,.track,.control,.brand,.status{display:flex;align-items:center;gap:14px}
+header,section,.control{justify-content:space-between}
+header{margin-bottom:26px}.brand{gap:12px}h1{font-size:clamp(22px,4vw,32px);letter-spacing:-1.3px;line-height:1.12;margin:0;font-weight:650}
+small,footer,code,.chip,#mode,.track b,.scale{font:12px/1.5 "SFMono-Regular",Menlo,monospace}
+.chip{border:1px solid #97a39b;padding:5px 10px;border-radius:20px;white-space:nowrap}
+.deck{border:1px solid #b9bdb2;border-radius:20px;background:#faf9f4;padding:clamp(14px,4vw,28px);box-shadow:0 6px 0 #d9dad0,0 7px 0 #bec0b6}
+.display{background:#152a24;color:#c3efc8;border-radius:11px;padding:20px 24px;box-shadow:inset 0 2px 6px #071911}
+#timer{font:500 clamp(42px,10vw,90px)/1.22 "SFMono-Regular",Menlo,monospace;letter-spacing:-.06em}
+.status{gap:8px}.status:before,button:before{content:"";width:9px;height:9px;background:currentColor;border-radius:50%}
+#mode{letter-spacing:1.2px;text-transform:uppercase}body[data-phase=recording] .status{color:#ff8058}
+#size{font:13px Menlo,monospace}.ticks{height:16px;margin-top:12px;background:repeating-linear-gradient(90deg,#69917b 0 1px,transparent 1px 2%),repeating-linear-gradient(90deg,#c3efc8 0 2px,transparent 2px 10%);mask:linear-gradient(to bottom,transparent 0,#000 90%)}
+.track{border-bottom:1px solid var(--line);padding:19px 0;display:grid;grid-template-columns:30px 1fr minmax(0,55%)}
+.track b{color:#64736c}.track strong,label{font-weight:600}input{width:21px;height:21px;accent-color:#1a4939;cursor:pointer;margin:0}label{cursor:pointer;display:flex;align-items:center;justify-content:end;gap:12px;font-size:14px}
+.track span{text-align:right;font-size:14px;color:#55645c}
+.control{margin-top:22px;gap:16px}button{border:1px solid #c3491f;border-radius:10px;padding:15px 20px;font:600 16px "Avenir Next",sans-serif;background:var(--orange);display:flex;gap:11px;align-items:center;justify-content:center;cursor:pointer;color:#241e14;box-shadow:0 3px #be471f}
+button:before{width:13px;height:13px}body[data-phase=recording] button:before{border-radius:2px}
+button:enabled:hover{background:#ff8259}button:active{transform:translateY(2px);box-shadow:none}button:disabled{opacity:.55;cursor:default}
+small{white-space:nowrap;color:#526058}p{margin:22px 0 0;font-size:14px}footer{margin:24px 4px;color:#57635b;overflow-wrap:anywhere}code{display:block;color:#273d32;margin-top:4px}
+body:is([data-phase=error],[data-phase=warning],[data-phase=retry]) p{color:#ad3814}
+@media(max-width:540px){.chip{display:none}.control{align-items:stretch;flex-direction:column-reverse}small{text-align:center}.track{grid-template-columns:22px 1fr;gap:7px}.track span,label{grid-column:2;text-align:left;justify-content:start}.display{padding:16px}}
+</style>
+<main>
+<header><div class="brand">
+<svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+<path d="M12 14 8 5m28 9 4-9M19 41h10"/><rect x="3" y="13" width="42" height="23" rx="11"/>
+<circle cx="15" cy="24.5" r="6" fill="#ff6939"/><circle cx="33" cy="24.5" r="6" fill="#ff6939"/><path d="M15 24v1m18-1v1"/>
+</svg><h1>Reachy Podcast Studio</h1></div><div class="chip">Lokal am Mac</div></header>
+<div class="deck">
+<div class="display">
+<section><div class="status"><span id="mode" role="status">Bereit</span></div><span id="size">WAV · Mono</span></section>
+<div id="timer">00:00:00</div>
+<div class="ticks" aria-hidden="true"></div>
+</div>
+<div class="track"><b>01</b><strong>Reachys Stimme</strong><span>Digital · mit Gesprächspausen</span></div>
+<div class="track"><b>02</b><strong>Kamerabild</strong><label for="video">Video mitaufnehmen <input id="video" type="checkbox"></label></div>
+<div class="control"><small>Export nach dem Stopp</small><button id="action" disabled>Aufnahme starten</button></div>
+<p id="message" aria-live="polite"></p>
+</div>
+<footer>Speicherort<code id="folder"></code></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), video=el('video'), button=el('action')
+const names={idle:'Bereit',connecting:'Verbinde …',recording:'Aufnahme',exporting:'Export läuft',retry:'Export offen',done:'Gespeichert',warning:'Bitte prüfen',error:'Fehler'}
+let phase='idle',busy=false
+function refresh(){
+  const live=phase==='recording',retry=phase==='retry'
+  video.disabled=live||retry||busy||['connecting','exporting'].includes(phase)
+  button.disabled=busy||(!live&&!retry&&video.disabled)
+  button.textContent=live?'Stoppen und exportieren':retry?'Export wiederholen':'Aufnahme starten'
+}
+
+async function poll(){
+  try{
+    const s=await (await fetch('/status')).json()
+    phase=s.phase
+    document.body.dataset.phase=phase
+    el('mode').textContent=names[phase]
+    el('folder').textContent=s.folder
+    el('timer').textContent=new Date(s.duration*1000).toISOString().slice(11,19)
+    if(['connecting','recording','exporting','retry'].includes(phase))video.checked=s.video
+    el('size').textContent=s.size?(s.size/1048576).toFixed(1)+' MB WAV':'WAV · Mono'
+    el('message').textContent=s.message||({idle:'Starte reachy_podcast_mode im Dashboard. Video ist optional und benötigt einen freien Hardware-Encoder.',connecting:'Verbinde mit Reachy …',recording:'Aufnahme auf Reachy läuft. Lass das Terminal bis zum Export geöffnet.',exporting:'Übertrage und prüfe die Aufnahme …'}[phase]||'')
+    refresh()
+  }catch{el('message').textContent='Studio nicht erreichbar. Prüfe das Terminal.';button.disabled=true}
+  setTimeout(poll,phase==='recording'?120:500)
+}
+button.onclick=async()=>{
+  busy=true;refresh()
+  try{
+    const action=phase==='recording'?'stop':phase==='retry'?'retry':'start'
+    const result=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,video:video.checked})})
+    if(!result.ok)throw Error((await result.json()).error)
+  }catch(e){el('message').textContent=e.message}
+  finally{busy=false}
+}
+poll()
+</script>
+</html>

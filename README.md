@@ -12,6 +12,45 @@ tags:
  - reachy_mini_python_app
 ---
 
+# Reachy Podcast Mode
+
+Record the digital voice of a Reachy Mini Wireless while it talks, listens and moves as usual. The robot runs the conversation and records locally. A small Mac web controller starts and stops the take, then downloads the files over SSH. It never opens a Mac microphone or camera.
+
+This is a community fork of [Pollen Robotics' Conversation App](https://github.com/pollen-robotics/reachy_mini_conversation_app). Use the `podcast` branch for this feature. The `main` branch is reserved for upstream sync.
+
+## Record an episode
+
+1. Keep the official Conversation App installed and configured. Check that the selected personality works, then stop it in the dashboard. The Mac needs Python 3.11+ and working key-based SSH to the robot. The launchers use the SSH alias `reachy`.
+2. Run **01 - Reachy installieren.command** on the Mac. Refresh the robot dashboard and start **reachy_podcast_mode**. This separate entry shares the original app's backend, personality, settings, tools and memory. Changes to shared settings apply to both apps. Only one app runs at a time.
+3. Run **02 - Podcast Studio.command**. The controller opens at [127.0.0.1:8765](http://127.0.0.1:8765). Optionally enable **Video mitaufnehmen**. Press **Aufnahme starten** and wait for **Aufnahme** before speaking. Keep the Mac awake, on the same network, with the terminal open.
+4. Press **Stoppen und exportieren** before closing the robot app. Wait for the transfer. Each take goes into a dated folder under `Episodes` next to the repository. Both files can be imported directly into your editor. Record your host microphone and main camera separately.
+
+**Reachy.wav** contains the assistant output submitted to the SDK, including pauses and playback interruptions. The WAV uses mono 16-bit PCM at the source rate (16 kHz in upstream v1.3.1). It excludes robot microphone input, motor noise, room sound and effects played outside the conversation playback path. The speaker can still bleed into an independent host microphone. Keep it low and check a short take before a full session.
+
+**Reachy.mp4** is an optional silent view from the robot, disabled by default. It requires the Conversation App's camera switch to be on, a shared camera socket, GStreamer and an available V4L2 H.264 hardware encoder. Older app versions without a camera switch use audio only. A low-priority process requests 640 × 360 at up to 10 fps and drops excess frames. High load, heat or low storage can stop video early. Camera initialization can delay the first frame. Check sync when editing. Test video on your own hardware before relying on it.
+
+## Install, recover or remove
+
+For a different SSH host, run these from the checkout. Use the same host for each command.
+
+```sh
+python3 -m studio --host pollen@your-robot --install
+python3 -m studio --host pollen@your-robot
+python3 -m studio --host pollen@your-robot --recover "/path/to/unfinished-episode"
+python3 -m studio --host pollen@your-robot --remove
+```
+
+The installer finds the official package under the SSH user's `apps_venv`. For a custom location, pass `--package /path/to/apps_venv/lib/python3.X/site-packages/reachy_mini_conversation_app`. It builds a separate wheel from the installed entry point and playback code plus the fork's capture modules. It uses uv or pip offline without changing the original files, credentials or dependencies. Unsupported layouts fail before installation. After an official app update, stop Podcast Mode and rerun the installer. To remove the extra entry use **03 - Podcast Mode entfernen.command**.
+
+During recording only status and control messages cross the SSH connection. The Pi stops recording after 90 seconds without a status check, after four hours, or when storage runs low. Allow about 115 MB per hour for 16 kHz audio and roughly 540 MB per hour for video at the target bitrate. Normal conversation may still use the configured provider's network services.
+
+Files stay under `~/.local/share/reachy-podcast/<session-id>` on the Pi until transfer and checksum verification. If transfer fails, reconnect and choose **Export wiederholen** or use `--recover` with the Mac take folder containing `session.json`. Check the Pi for retained partial files after a warning or forced shutdown. A hard power loss can leave an unfinished WAV header. No recordings, profiles or API keys belong in the repository.
+
+To take upstream changes into the fork, fetch the official repository as `upstream`, merge `upstream/main` into `podcast`, review the playback hooks, then run the checks described in AGENTS.md. The instructions below describe the upstream application. Installing the root Python project directly is for development and uses the original package name.
+
+---
+
+
 # Reachy Mini conversation app
 
 Conversational app for the Reachy Mini robot combining realtime voice, vision, personality-aware tools, and choreographed motion.

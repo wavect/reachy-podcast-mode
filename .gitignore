@@ -74,3 +74,10 @@ external_content/profile_toolsets.json
 
 # Release notes generator output (utils/release_notes)
 .release-notes/
+
+# Private studio sessions
+Episodes/
+*.partial
+*.wav
+session.json
+*.mp4

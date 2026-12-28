@@ -40,6 +40,7 @@ from reachy_mini_conversation_app.config import (
     get_hf_connection_selection,
     refresh_runtime_config_from_env,
 )
+from reachy_mini_conversation_app.podcast import PodcastTap
 from reachy_mini_conversation_app.prompts import get_session_voice, get_session_language, get_session_instructions
 from reachy_mini_conversation_app.streaming import AdditionalOutputs, audio_to_float32
 from reachy_mini_conversation_app.rfid_routes import RfidController, register_rfid_methods
@@ -152,6 +153,7 @@ class LocalStream:
         """
         self._robot = robot
         self._stop_event = asyncio.Event()
+        self._podcast = PodcastTap(camera_enabled=lambda: bool(self._tool_deps and self._tool_deps.camera_enabled))
         self._playback_flush_lock = asyncio.Lock()
         self._playback_clock = 0.0  # monotonic end of audio pushed to the SDK
         self._restart_requested = asyncio.Event()
@@ -1004,6 +1006,7 @@ class LocalStream:
         self._audio_warming_up = True
         self._robot.media.start_recording()
         self._robot.media.start_playing()
+        self._podcast.open()
 
         async def runner() -> None:
             # Capture loop for cross-thread personality actions
@@ -1052,6 +1055,7 @@ class LocalStream:
 
         try:
             self._robot.media.stop_playing()
+            self._podcast.close()
         except Exception as e:
             logger.debug(f"Error stopping playback (may already be stopped): {e}")
 
@@ -1088,6 +1092,7 @@ class LocalStream:
             handler = self.handler
             handler.playback_epoch += 1
             handler.playback_until = 0.0
+            self._podcast.flush()
             self._playback_clock = 0.0
             handler.playback_pending_frames = 0
             handler.playback_ready.clear()
@@ -1198,6 +1203,7 @@ class LocalStream:
                     break
                 chunk = audio_frame[offset : offset + chunk_samples] * handler.playback_gain
                 self._robot.media.push_audio_sample(chunk)
+                self._podcast.push(chunk, sample_rate, self._playback_clock)
                 self._emit_level("assistant", chunk)
                 self._playback_clock += chunk.size / sample_rate
                 handler.playback_until = self._playback_clock + 0.1
@@ -1207,6 +1213,7 @@ class LocalStream:
             if handler is not self.handler or playback_epoch != handler.playback_epoch:
                 return
             self._robot.media.push_audio_sample(audio_frame)
+            self._podcast.push(audio_frame, sample_rate)
             self._emit_level("assistant", audio_frame)
             # Frames arrive faster than they play and the SDK queues them back to back.
             self._playback_clock = max(self._playback_clock, time.monotonic()) + audio_frame.size / sample_rate
