@@ -16,7 +16,7 @@ tags:
 
 Record the digital voice of a Reachy Mini Wireless while it talks, listens and moves as usual. The robot runs the conversation and records locally. A small Mac web controller starts and stops the take, then downloads the files over SSH. It never opens a Mac microphone or camera.
 
-This is a community fork of [Pollen Robotics' Conversation App](https://github.com/pollen-robotics/reachy_mini_conversation_app). Use the `podcast` branch for this feature. The `main` branch is reserved for upstream sync.
+This is a community fork of [Pollen Robotics' Conversation App](https://github.com/pollen-robotics/reachy_mini_conversation_app). The default `main` branch includes Podcast Mode.
 
 ## Record an episode
 
@@ -46,7 +46,7 @@ During recording only status and control messages cross the SSH connection. The 
 
 Files stay under `~/.local/share/reachy-podcast/<session-id>` on the Pi until transfer and checksum verification. If transfer fails, reconnect and choose **Export wiederholen** or use `--recover` with the Mac take folder containing `session.json`. Check the Pi for retained partial files after a warning or forced shutdown. A hard power loss can leave an unfinished WAV header. No recordings, profiles or API keys belong in the repository.
 
-To take upstream changes into the fork, fetch the official repository as `upstream`, merge `upstream/main` into `podcast`, review the playback hooks, then run the checks described in AGENTS.md. The instructions below describe the upstream application. Installing the root Python project directly is for development and uses the original package name.
+To take upstream changes into the fork, fetch the official repository as `upstream`, merge `upstream/main` into `main`, review the playback hooks, then run the checks described in AGENTS.md. The instructions below describe the upstream application. Installing the root Python project directly is for development and uses the original package name.
 
 ---
 
