@@ -1,3 +1,30 @@
+# Reachy Podcast Mode
+
+The [Wavect community Space](https://huggingface.co/spaces/wavect/reachy_podcast_mode) distributes the robot package. GitHub distributes the Mac controller. A push to `main` updates the fork only. The inherited Release workflow described below targets Pollen Robotics’ Conversation App.
+
+1. Start with a clean checkout of the fork and the checks in AGENTS.md. Ensure the official repository is configured as `upstream`. Fetch the pinned Conversation App tag and build into a **new** directory outside the checkout.
+
+   ```sh
+   git fetch upstream tag v1.3.1
+   python3 -m studio.marketplace ../reachy_podcast_mode
+   ```
+
+2. Check a disposable copy because the SDK installation test can create build artifacts.
+
+   ```sh
+   check_dir="$(mktemp -d ../podcast-check.XXXXXX)"
+   cp -R ../reachy_podcast_mode "$check_dir/"
+   reachy-mini-app-assistant check "$check_dir/reachy_podcast_mode"
+   ```
+
+3. Inspect the clean generated directory. It should contain the `reachy_podcast_mode` package, `pyproject.toml`, the setup guide, license and static page assets. Verify the setup guide ends before the upstream reference. Keep recordings, credentials, personal profiles and build artifacts out of both repositories.
+4. Publish only the clean generated directory to `wavect/reachy_podcast_mode` as a static Space. The repository root still identifies the upstream package. Confirm that the public Space has the `reachy_mini` and `reachy_mini_python_app` tags and appears in the full community catalog.
+5. Install from the catalog on a compatible Wireless robot. Check that the dashboard lists both apps, tracks the published revision and preserves the original settings. Run a short test take, verify the exported files on the Mac and confirm that the completed take was removed from Reachy.
+
+The generator reads the original entry point and playback code from the pinned Git tag. Merging upstream into the fork does not change that pin. When changing the supported version, review `studio/marketplace.py`, the compatibility check and metadata in `studio/space/`, the playback hooks in `studio/install.py` and the README together.
+
+---
+
 # Releasing `reachy_mini_conversation_app`
 
 Releases are driven by the **Release** workflow (`.github/workflows/release.yml`):
