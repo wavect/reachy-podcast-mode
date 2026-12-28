@@ -89,7 +89,7 @@ class PodcastTap:
     """Write submitted playback on a monotonic timeline outside the media loop."""
 
     def __init__(self, root: Path | None = None, camera_enabled: Callable[[], bool] | None = None) -> None:
-        """Only the local installer creates the control directory."""
+        """Use a private control directory shared with the SSH controller."""
         self.camera_enabled = camera_enabled
         self.root = root or Path.home() / ".local/share/reachy-podcast"
         self._closed = threading.Event()
@@ -99,7 +99,12 @@ class PodcastTap:
 
     def open(self) -> None:
         """Watch for recording requests from the SSH session."""
-        if not self.root.is_dir() or (self._worker and self._worker.is_alive()):
+        if self._worker and self._worker.is_alive():
+            return
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            logger.exception("Cannot prepare recording storage. Conversation will continue.")
             return
         self._closed.clear()
         self._worker = threading.Thread(target=self._watch, daemon=True, name="podcast-writer")

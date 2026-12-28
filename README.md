@@ -1,12 +1,12 @@
 ---
-title: Reachy Mini Conversation App
+title: Reachy Podcast Mode
 emoji: 🎤
 colorFrom: red
 colorTo: blue
 sdk: static
 pinned: false
-short_description: Talk with Reachy Mini!
-suggested_storage: large
+short_description: Wireless WAV + video for Conversation App 1.3.1 and Mac
+license: apache-2.0
 tags:
  - reachy_mini
  - reachy_mini_python_app
@@ -16,12 +16,12 @@ tags:
 
 Record the digital voice of a Reachy Mini Wireless while it talks, listens and moves as usual. The robot runs the conversation and records locally. A small Mac web controller starts and stops the take, then downloads the files over SSH. It never opens a Mac microphone or camera.
 
-This is a community fork of [Pollen Robotics' Conversation App](https://github.com/pollen-robotics/reachy_mini_conversation_app). The default `main` branch includes Podcast Mode.
+This is a community fork of [Pollen Robotics' Conversation App](https://github.com/pollen-robotics/reachy_mini_conversation_app). Get the [Mac controller and launchers](https://github.com/wavect/reachy-podcast-mode) from the Wavect fork. The public Space contains only the robot app and its setup guide.
 
 ## Record an episode
 
 1. Keep the official Conversation App installed and configured. Check that the selected personality works, then stop it in the dashboard. The Mac needs Python 3.11+ and working key-based SSH to the robot. The launchers use the SSH alias `reachy`.
-2. Run **01 - Reachy installieren.command** on the Mac. Refresh the robot dashboard and start **reachy_podcast_mode**. This separate entry shares the original app's backend, personality, settings, tools and memory. Changes to shared settings apply to both apps. Only one app runs at a time.
+2. Install [Podcast Mode](https://huggingface.co/spaces/wavect/reachy_podcast_mode) from the community catalog with Conversation App **1.3.1**, or run **01 - Reachy installieren.command** on the Mac for a local build matched to your installed version. Choose one installation method. Refresh the robot dashboard and start **reachy_podcast_mode**. This separate entry shares the original app's backend, personality, settings, tools and memory. Changes to shared settings apply to both apps. Only one app runs at a time.
 3. Run **02 - Podcast Studio.command**. The controller opens at [127.0.0.1:8765](http://127.0.0.1:8765). Optionally enable **Video mitaufnehmen**. Press **Aufnahme starten** and wait for **Aufnahme** before speaking. Keep the Mac awake, on the same network, with the terminal open.
 4. Press **Stoppen und exportieren** before closing the robot app. Wait for the transfer. Each take goes into a dated folder under `Episodes` next to the repository. Both files can be imported directly into your editor. Record your host microphone and main camera separately.
 
@@ -40,13 +40,15 @@ python3 -m studio --host pollen@your-robot --recover "/path/to/unfinished-episod
 python3 -m studio --host pollen@your-robot --remove
 ```
 
-The installer finds the official package under the SSH user's `apps_venv`. For a custom location, pass `--package /path/to/apps_venv/lib/python3.X/site-packages/reachy_mini_conversation_app`. It builds a separate wheel from the installed entry point and playback code plus the fork's capture modules. It uses uv or pip offline without changing the original files, credentials or dependencies. Unsupported layouts fail before installation. After updating the official app or this checkout, stop Podcast Mode and rerun the installer so the Pi and the Mac use matching versions. To remove the extra entry use **03 - Podcast Mode entfernen.command**.
+The installer finds the official package in `/venvs/apps_venv` on Wireless OS or in an `apps_venv` under the SSH user's home directory. For a custom location, pass `--package /path/to/apps_venv/lib/python3.X/site-packages/reachy_mini_conversation_app`. It builds a separate wheel from the installed entry point and playback code plus the fork's capture modules. It uses uv or pip offline without changing the original files, credentials or dependencies. Unsupported layouts fail before installation. After updating the official app, check compatibility and update Podcast Mode through the same installation method. For local builds rerun the installer. Remove the extra entry through the dashboard for catalog installs or **03 - Podcast Mode entfernen.command** for local installs.
 
 During recording only status and control messages cross the SSH connection. The Pi stops recording after 90 seconds without a status check, after four hours, or when storage runs low. Allow about 115 MB per hour for 16 kHz audio and roughly 540 MB per hour for video at the target bitrate. Normal conversation may still use the configured provider's network services.
 
 Files stay under `~/.local/share/reachy-podcast/<session-id>` on the Pi until transfer and checksum verification. If transfer fails, reconnect and choose **Export wiederholen** or use `--recover` with the Mac take folder containing `session.json`. Retries reuse verified downloads and resume partial transfers. Rename locally edited files before retrying. MP4 checks cover the container and, when ffprobe is available, the H.264 stream metadata.
 
 After an app crash, run `--recover` with the affected episode folder. The recorder checkpoints the WAV header every three seconds during capture. Recovery repairs the local copy from the available PCM bytes and keeps the Pi original. The last buffered samples, trailing silence and unfinished video may be lost, especially after a power failure. Check the Pi for retained files after warnings. No recordings, profiles or API keys belong in the repository.
+
+To build a community release, fetch the upstream `v1.3.1` tag and run `python3 -m studio.marketplace ../reachy_podcast_mode` with a new output directory. Run `reachy-mini-app-assistant check` on a disposable copy. Publish only the clean generated directory.
 
 To take upstream changes into the fork, fetch the official repository as `upstream`, merge `upstream/main` into `main`, review the playback hooks, then run the checks described in AGENTS.md. The instructions below describe the upstream application. Installing the root Python project directly is for development and uses the original package name.
 

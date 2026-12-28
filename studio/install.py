@@ -119,7 +119,7 @@ def deploy(package: Path, modules: dict[str, str], remove: bool) -> None:
     interpreter = package.parents[3] / "bin/python"
     if package.name != PACKAGE or not interpreter.is_file():
         raise ValueError("Expected the Conversation App in apps_venv/lib/pythonX.Y/site-packages")
-    uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
+    uv = shutil.which("uv") or ("/opt/uv/uv" if Path("/opt/uv/uv").is_file() else str(Path.home() / ".local/bin/uv"))
     with tempfile.TemporaryDirectory() as work:
         if remove:
             operation = ["uninstall", APP]
@@ -146,6 +146,9 @@ if __name__ == "__main__":
         sys.exit("Podcast recording in progress. Stop or recover the session before installing.")
     if len(sys.argv) > 2:
         packages = [Path(sys.argv[2]).expanduser()]
+    elif (Path("/venvs/apps_venv") / "lib").is_dir():
+        # Wireless OS keeps a second, inactive copy under /restore.
+        packages = list(Path("/venvs/apps_venv/lib").glob(f"python*/site-packages/{PACKAGE}"))
     else:
         packages = []
         for parent, directories, _ in os.walk(home):

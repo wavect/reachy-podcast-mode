@@ -295,3 +295,17 @@ def test_camera_start_failure_isolated_from_audio(tmp_path: Path, monkeypatch: p
         assert settings and "GST_PLUGIN_SCANNER_1_0" not in settings and "GST_REGISTRY_1_0" not in settings
     finally:
         tap.close()
+
+
+def test_dashboard_install_initializes_private_recording_directory(tmp_path: Path) -> None:
+    """A Space install has no local installer to create the control directory."""
+    root = tmp_path / "new" / "reachy-podcast"
+    tap = PodcastTap(root)
+    tap.open()
+    try:
+        assert root.is_dir()
+        if os.name == "posix":
+            assert root.stat().st_mode & 0o077 == 0
+        assert not list(root.iterdir())
+    finally:
+        tap.close()
