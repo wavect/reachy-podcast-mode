@@ -1,5 +1,6 @@
 """Opt-in digital playback capture on Reachy Mini Wireless."""
 
+import os
 import re
 import sys
 import json
@@ -10,6 +11,7 @@ import struct
 import logging
 import threading
 import subprocess
+from typing import BinaryIO
 from pathlib import Path
 from collections.abc import Callable
 
@@ -17,7 +19,70 @@ import numpy as np
 from numpy.typing import NDArray
 
 
+if sys.platform != "win32":
+    import fcntl
+
+
 logger = logging.getLogger(__name__)
+
+
+_HEADER = struct.Struct("<4sI4s4sIHHIIHH4sI")
+
+
+class _Timeline:
+    """Seekable mono PCM with a playable checkpoint even if the app is killed."""
+
+    def __init__(self, stream: BinaryIO, start: float) -> None:
+        self.stream = stream
+        self.start = start
+        self.rate = 0
+        self.new_cue = True
+        self.peak = 0.0
+        self.checkpoint()
+
+    def checkpoint(self, stop: float | None = None) -> None:
+        """Publish the current length without moving the next playback position."""
+        rate = self.rate or 16000
+        position = max(_HEADER.size, self.stream.tell())
+        size = position - _HEADER.size
+        if stop is not None:
+            size = max(0, round((stop - self.start) * rate)) * 2
+            self.stream.truncate(_HEADER.size + size)
+        header = _HEADER.pack(b"RIFF", size + 36, b"WAVE", b"fmt ", 16, 1, 1, rate, rate * 2, 2, 16, b"data", size)
+        self.stream.seek(0)
+        self.stream.write(header)
+        self.stream.seek(position)
+        self.stream.flush()
+        if stop is not None:
+            os.fsync(self.stream.fileno())
+
+    def append(self, stamp: float, hz: int, pcm: bytes) -> None:
+        """Follow SDK cue boundaries and discard playback cut off by an interruption."""
+        if not pcm:
+            self.new_cue = True
+            end = _HEADER.size + max(0, round((stamp - self.start) * self.rate)) * 2
+            if self.stream.tell() > end:
+                self.stream.seek(end)
+                self.stream.truncate()
+                self.checkpoint()
+            return
+        if hz <= 0 or (self.rate and self.rate != hz):
+            raise ValueError("Unexpected playback sample rate")
+        if not self.rate:
+            self.rate = hz
+            self.checkpoint()
+        position = _HEADER.size + max(0, round((stamp - self.start) * hz)) * 2
+        # The SDK keeps subsequent buffers contiguous across up to 200 ms of jitter.
+        gap = position - self.stream.tell()
+        if gap > 0 and (self.new_cue or gap > hz * 0.2 * 2):
+            self.stream.seek(position)
+        self.stream.flush()
+        samples = np.frombuffer(pcm, "<f4")
+        self.peak = max(self.peak, float(np.max(np.abs(samples))))
+        self.stream.write(np.rint(samples * 32768).clip(-32768, 32767).astype("<i2").tobytes())
+        if self.new_cue:
+            self.checkpoint()
+        self.new_cue = False
 
 
 class PodcastTap:
@@ -51,7 +116,11 @@ class PodcastTap:
         frames = self._frames
         if frames is not None:
             try:
-                frames.put_nowait((scheduled or time.monotonic(), rate, samples.astype("<f4", copy=False).tobytes()))
+                stamp = scheduled if scheduled is not None else time.monotonic()
+                # Bound queued audio to 8 MiB even when the backend emits large unpaced replies.
+                for offset in range(0, samples.size, 8192):
+                    block = samples[offset : offset + 8192].astype("<f4", copy=False)
+                    frames.put_nowait((stamp + offset / max(1, rate), rate, block.tobytes()))
             except queue.Full:
                 self._overflow = True
 
@@ -74,8 +143,16 @@ class PodcastTap:
                 if not re.fullmatch("[a-f0-9]{32}", episode):
                     continue
                 folder = self.root / episode
-                if not (folder / "done").exists() and time.time() - active.stat().st_mtime < 90:
-                    self._record(folder, active)
+                if (
+                    not (folder / "Reachy.wav").exists()
+                    and not (folder / "done").exists()
+                    and time.time() - active.stat().st_mtime < 90
+                ):
+                    with (folder / "request").open("rb") as request:
+                        if sys.platform != "win32":
+                            fcntl.flock(request, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        if not (folder / "Reachy.wav").exists() and os.fstat(request.fileno()).st_nlink > 1:
+                            self._record(folder)
             except FileNotFoundError:
                 # The controller can cancel a pending request between exists() and read_text().
                 continue
@@ -83,47 +160,64 @@ class PodcastTap:
                 logger.exception("Podcast storage unavailable")
                 self._closed.wait(1)
 
-    def _record(self, folder: Path, active: Path) -> None:
-        frames: queue.Queue[tuple[float, int, bytes]] = queue.Queue(maxsize=512)
+    def _record(self, folder: Path) -> None:
+        frames: queue.Queue[tuple[float, int, bytes]] = queue.Queue(maxsize=256)
         self._overflow = False
-        rate = 0
+        timeline: _Timeline | None = None
         error = ""
         start = time.monotonic()
-        peak = 0.0
         video = folder / "video"
         camera: subprocess.Popen[bytes] | None = None
         try:
             if shutil.disk_usage(folder).free < 256 * 1024**2:
                 raise OSError("Less than 256 MiB available on Reachy")
             with (folder / "Reachy.wav").open("xb") as voice:
-                voice.write(bytes(44))
+                timeline = _Timeline(voice, start)
                 self._frames = frames
                 (folder / "starting").write_text(str(start))
                 (folder / "starting").replace(folder / "ready")
                 if video.exists():
                     if self.camera_enabled and self.camera_enabled():
                         try:
+                            env = os.environ.copy()
+                            # The bundle's .pth sets these single-file paths on every Python startup.
+                            if "gstreamer_libs" in sys.modules:
+                                env.pop("GST_REGISTRY_1_0", None)
+                                env.pop("GST_PLUGIN_SCANNER_1_0", None)
                             camera = subprocess.Popen(
-                                [sys.executable, str(Path(__file__).with_name("podcast_camera.py")), str(folder)]
+                                [sys.executable, str(Path(__file__).with_name("podcast_camera.py")), str(folder)],
+                                env=env,
                             )
                         except OSError:
                             logger.exception("Could not start camera capture")
                     else:
                         logger.warning("Camera is disabled or unsupported")
-                new_cue = True
-                check = start
+                check = storage_check = start
+                checkpoint = start + 3
+                stopped = start
                 while True:
                     now = time.monotonic()
                     if self._frames is not None and now >= check:
                         check = now + 0.1
+                        stopped = now
                         if camera and self.camera_enabled and not self.camera_enabled() and video.exists():
                             video.unlink(missing_ok=True)
+                            logger.info("Camera disabled during podcast recording")
                         try:
-                            owner = active.read_text()
-                            age = time.time() - active.stat().st_mtime
+                            lease = (folder / "request").stat()
+                            age = time.time() - lease.st_mtime
+                            linked = lease.st_nlink > 1
                         except FileNotFoundError:
-                            owner, age = "", 0
-                        if owner != folder.name:
+                            linked, age = False, 0
+                        if not linked:
+                            stop_file = folder / "stop-time"
+                            if stop_file.exists():
+                                try:
+                                    stamp = float(stop_file.read_text())
+                                    if start <= stamp <= now:
+                                        stopped = stamp
+                                except (ValueError, OSError) as exc:
+                                    logger.warning("Cannot read requested stop time: %s", exc)
                             self._frames = None
                         elif self._closed.is_set():
                             error = "Conversation App beendet."
@@ -131,60 +225,31 @@ class PodcastTap:
                         elif age > 90 or now - start > 14400:
                             error = "Recording lease expired"
                             self._frames = None
-                        elif self._overflow or shutil.disk_usage(folder).free < 128 * 1024**2:
+                        elif self._overflow or (
+                            now >= storage_check and shutil.disk_usage(folder).free < 128 * 1024**2
+                        ):
                             error = "Recorder overloaded or disk nearly full"
                             self._frames = None
+                        if now >= storage_check:
+                            storage_check = now + 2
+                        if now >= checkpoint:
+                            checkpoint = now + 3
+                            timeline.checkpoint()
                     if self._frames is None and frames.empty():
                         break
                     try:
                         stamp, hz, pcm = frames.get(timeout=0.05)
                     except queue.Empty:
                         continue
-                    if not pcm:
-                        new_cue = True
-                        end = 44 + max(0, round((stamp - start) * rate)) * 2
-                        if voice.tell() > end:
-                            voice.seek(end)
-                            voice.truncate()
-                        continue
-                    if hz <= 0 or (rate and rate != hz):
-                        error = "Unexpected playback sample rate"
+                    try:
+                        timeline.append(stamp, hz, pcm)
+                    except ValueError as exc:
+                        error = str(exc)
                         self._frames = None
+                        stopped = time.monotonic()
                         break
-                    rate = hz
-                    position = 44 + max(0, round((stamp - start) * rate)) * 2
-                    # The SDK keeps subsequent buffers contiguous across up to 200 ms of jitter.
-                    if position > voice.tell() and (new_cue or position - voice.tell() > rate * 0.2 * 2):
-                        voice.seek(position)
-                    samples = np.frombuffer(pcm, "<f4")
-                    peak = max(peak, float(np.max(np.abs(samples))))
-                    voice.write(np.rint(samples * 32768).clip(-32768, 32767).astype("<i2").tobytes())
-                    new_cue = False
 
-                # Seeking over pauses and truncating interrupted speech requires a seekable PCM stream.
-                rate = rate or 16000
-                size = round((time.monotonic() - start) * rate) * 2
-                voice.truncate(44 + size)
-                voice.seek(0)
-                voice.write(
-                    struct.pack(
-                        "<4sI4s4sIHHIIHH4sI",
-                        b"RIFF",
-                        size + 36,
-                        b"WAVE",
-                        b"fmt ",
-                        16,
-                        1,
-                        1,
-                        rate,
-                        rate * 2,
-                        2,
-                        16,
-                        b"data",
-                        size,
-                    )
-                )
-
+                timeline.checkpoint(stopped)
         except OSError as exc:
             logger.exception("Podcast capture failed")
             error = str(exc)
@@ -198,6 +263,12 @@ class PodcastTap:
                 camera.kill()
                 camera.wait()
                 logger.warning("Camera finalization timed out")
-        summary = {"start": start, "rate": rate, "end": time.monotonic(), "error": error, "peak": peak}
+        summary = {
+            "start": start,
+            "rate": (timeline.rate or 16000) if timeline else 0,
+            "end": time.monotonic(),
+            "error": error,
+            "peak": timeline.peak if timeline else 0.0,
+        }
         (folder / "summary").write_text(json.dumps(summary))
         (folder / "summary").replace(folder / "done")

@@ -1034,7 +1034,10 @@ class LocalStream:
                 # Ensure handler connection is closed
                 await self.handler.shutdown()
 
-        asyncio.run(runner())
+        try:
+            asyncio.run(runner())
+        finally:
+            self._podcast.close()
 
     def close(self) -> None:
         """Stop the stream and underlying media pipelines.
@@ -1055,9 +1058,10 @@ class LocalStream:
 
         try:
             self._robot.media.stop_playing()
-            self._podcast.close()
         except Exception as e:
             logger.debug(f"Error stopping playback (may already be stopped): {e}")
+        finally:
+            self._podcast.close()
 
         # close() runs on watcher threads, loop-owned state must change on the loop.
         loop = self._asyncio_loop

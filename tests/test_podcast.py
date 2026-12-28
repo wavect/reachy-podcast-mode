@@ -1,9 +1,13 @@
 """Integration tests for the owner-only recording handoff."""
 
 import os
+import sys
 import json
 import time
 import wave
+import shutil
+import hashlib
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -108,7 +112,8 @@ def test_studio_export_without_camera(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Mac SSH transport uses POSIX shell commands")
-def test_interrupted_transfer_and_video_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("valid", [False, True])
+def test_interrupted_transfer_and_video_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, valid: bool) -> None:
     """A broken transfer leaves the Pi originals until both files verify."""
     monkeypatch.setenv("HOME", str(tmp_path))
     root = tmp_path / ".local/share/reachy-podcast"
@@ -121,7 +126,36 @@ def test_interrupted_transfer_and_video_retry(tmp_path: Path, monkeypatch: pytes
         control(root, "start", episode)
         tap.push(np.full(100, 0.1, np.float32), 16000)
         time.sleep(0.05)
-        (root / episode / "Reachy.mp4").write_bytes(b"synthetic-video-payload")
+        video = root / episode / "Reachy.mp4"
+        if valid:
+            if not shutil.which("ffmpeg"):
+                pytest.skip("Optional ffmpeg generates a real fragmented MP4")
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=640x360:r=10",
+                    "-t",
+                    "2",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-movflags",
+                    "frag_keyframe+empty_moov",
+                    "-g",
+                    "10",
+                    str(video),
+                ],
+                check=True,
+            )
+        else:
+            video.write_bytes(b"synthetic-video-payload")
+        content = video.read_bytes()
+        (tmp_path / "Reachy.mp4.partial").write_bytes(content[: len(content) // 2])
         (root / episode / "video-ready").touch()
         control(root, "stop", episode)
         link = Link("unused")
@@ -131,8 +165,133 @@ def test_interrupted_transfer_and_video_retry(tmp_path: Path, monkeypatch: pytes
         assert (root / episode / "Reachy.wav").exists()
         assert not (tmp_path / "Reachy.wav").exists()
         _, warning = finish(link, tmp_path)
-        assert not warning
-        assert (tmp_path / "Reachy.mp4").read_bytes() == b"synthetic-video-payload"
-        assert not (root / episode).exists()
+        assert (tmp_path / "Reachy.mp4").read_bytes() == content
+        assert (tmp_path / "Reachy.wav").exists()
+        if valid:
+            assert not warning
+            assert not (root / episode).exists()
+        else:
+            assert "Video nicht bestätigt" in warning
+            assert video.exists()
+    finally:
+        tap.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Recovery on the Pi uses POSIX file locks")
+def test_recover_after_writer_crash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An abrupt exit must leave recoverable audio, including PCM beyond the last header update."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / ".local/share/reachy-podcast"
+    root.mkdir(parents=True)
+    episode = "e" * 32
+    (tmp_path / "session.json").write_text(json.dumps({"id": episode}))
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[1] / "src"))
+    code = """
+import os, time, sys
+from pathlib import Path
+import numpy as np
+from reachy_mini_conversation_app.podcast import PodcastTap
+tap = PodcastTap()
+tap.open()
+folder = tap.root / sys.argv[1]
+while not (folder / "ready").exists():
+    time.sleep(0.01)
+for _ in range(24):
+    tap.push(np.full(1024, 0.125, np.float32), 24000)
+    time.sleep(0.01)
+os._exit(3)
+"""
+    with subprocess.Popen([sys.executable, "-c", code, episode]) as process:
+        try:
+            control(root, "start", episode)
+            assert process.wait(timeout=8) == 3
+        finally:
+            if process.poll() is None:
+                process.kill()
+    remote = root / episode / "Reachy.wav"
+    original = remote.read_bytes()
+    assert not (root / episode / "done").exists()
+    with pytest.raises(RuntimeError, match="ended early"):
+        control(root, "heartbeat", episode)
+    link = Link("unused")
+    link.ssh = ["sh", "-c"]
+    _, warning = finish(link, tmp_path)
+    assert "abgebrochen" in warning
+    with wave.open(str(tmp_path / "Reachy.wav"), "rb") as wav:
+        assert wav.getframerate() == 24000
+        assert wav.getnframes() * 2 + 44 == len(original)
+        assert wav.getnframes() > 8192
+    assert remote.read_bytes() == original
+    assert finish(link, tmp_path)[1] == warning
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac SSH transport uses POSIX shell commands")
+def test_download_resumes_and_preserves_local_edits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A retry should request only the missing suffix and leave edited media alone."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    episode = "f" * 32
+    folder = tmp_path / ".local/share/reachy-podcast" / episode
+    folder.mkdir(parents=True)
+    remote = folder / "Reachy.mp4"
+    content = b"start" + b"middle" * 1000 + b"end"
+    remote.write_bytes(content)
+    expected = hashlib.sha256(content).hexdigest()
+    local = tmp_path / "Reachy.mp4"
+    (tmp_path / "Reachy.mp4.partial").write_bytes(content[:900])
+    link = Link("unused")
+    link.ssh = ["sh", "-c"]
+    link.download(episode, local, expected)
+    assert local.read_bytes() == content
+    remote.unlink()
+    link.download(episode, local, expected)
+    local.write_bytes(b"local edit")
+    with pytest.raises(FileExistsError):
+        link.download(episode, local, expected)
+    assert local.read_bytes() == b"local edit"
+
+
+def test_full_pcm_range_is_bit_exact(tmp_path: Path) -> None:
+    """All 65536 signed sample values survive conversion and queue splitting."""
+    root = tmp_path
+    episode = "1" * 32
+    pcm = np.arange(-32768, 32768, dtype="<i2")
+    tap = PodcastTap(root)
+    tap.open()
+    try:
+        control(root, "start", episode)
+        start = float((root / episode / "ready").read_text())
+        tap.push(pcm.astype(np.float32) / 32768, 48000, start)
+        time.sleep(1.42)
+        control(root, "stop", episode)
+        with wave.open(str(root / episode / "Reachy.wav"), "rb") as wav:
+            assert wav.readframes(len(pcm)) == pcm.tobytes()
+    finally:
+        tap.close()
+
+
+def test_camera_start_failure_isolated_from_audio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing encoder process must leave the microphone-free WAV path usable."""
+    tap = PodcastTap(tmp_path, camera_enabled=lambda: True)
+    episode = "2" * 32
+    settings = {}
+    monkeypatch.setitem(sys.modules, "gstreamer_libs", sys)
+    monkeypatch.setenv("GST_PLUGIN_SCANNER_1_0", "parent-scanner")
+    monkeypatch.setenv("GST_REGISTRY_1_0", "parent-registry")
+
+    def fail_camera(command: list[str], env: dict[str, str]) -> None:
+        settings.update(env)
+        raise OSError("Camera unavailable")
+
+    monkeypatch.setattr(subprocess, "Popen", fail_camera)
+    tap.open()
+    try:
+        control(tmp_path, "start-video", episode)
+        tap.push(np.ones(150, np.float32) * 0.25, 16000)
+        time.sleep(0.06)
+        report = control(tmp_path, "stop", episode)
+        assert not report["error"]
+        assert report["peak"] == 0.25
+        assert report["camera_warning"]
+        assert settings and "GST_PLUGIN_SCANNER_1_0" not in settings and "GST_REGISTRY_1_0" not in settings
     finally:
         tap.close()

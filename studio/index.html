@@ -72,7 +72,7 @@ async function poll(){
     el('message').textContent=s.message||({idle:'Starte reachy_podcast_mode im Dashboard. Video ist optional und benötigt einen freien Hardware-Encoder.',connecting:'Verbinde mit Reachy …',recording:'Aufnahme auf Reachy läuft. Lass das Terminal bis zum Export geöffnet.',exporting:'Übertrage und prüfe die Aufnahme …'}[phase]||'')
     refresh()
   }catch{el('message').textContent='Studio nicht erreichbar. Prüfe das Terminal.';button.disabled=true}
-  setTimeout(poll,phase==='recording'?120:500)
+  setTimeout(poll,document.hidden?3000:phase==='recording'?500:900)
 }
 button.onclick=async()=>{
   busy=true;refresh()

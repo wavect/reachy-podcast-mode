@@ -1,9 +1,13 @@
 """Control a single recording on the Pi and recover interrupted downloads."""
 
+import os
 import json
 import time
 import uuid
 import wave
+import shutil
+import struct
+import hashlib
 import logging
 import threading
 import subprocess
@@ -16,16 +20,99 @@ from .link import Link
 logger = logging.getLogger(__name__)
 
 
+def _repair_header(target: Path) -> None:
+    # Only repair the checksum-verified local copy. The Pi original is retained.
+    size = target.stat().st_size - 44
+    if not 0 <= size <= 0xFFFFFFFF - 36:
+        raise ValueError("Ungültige WAV-Länge")
+    size -= size % 2
+    with target.open("r+b") as stream:
+        header = stream.read(44)
+        if header[:4] != b"RIFF" or header[8:16] != b"WAVEfmt " or header[36:40] != b"data":
+            raise ValueError("Unbekannter WAV-Header")
+        stream.truncate(44 + size)
+        stream.seek(4)
+        stream.write(struct.pack("<I", size + 36))
+        stream.seek(40)
+        stream.write(struct.pack("<I", size))
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _check_video(path: Path) -> None:
+    # A matching transport checksum does not guarantee that the encoder finished the MP4.
+    boxes = set()
+    length = path.stat().st_size
+    with path.open("rb") as stream:
+        while stream.tell() < length:
+            start = stream.tell()
+            header = stream.read(8)
+            if len(header) < 8:
+                raise ValueError("Unvollständiger MP4-Header")
+            size, kind = struct.unpack(">I4s", header)
+            if size == 1:
+                size = int.from_bytes(stream.read(8), "big")
+            elif size == 0:
+                size = length - start
+            if size < stream.tell() - start or start + size > length:
+                raise ValueError("Unvollständiges MP4")
+            if start + size > stream.tell():
+                boxes.add(kind)
+            stream.seek(start + size)
+    if not {b"ftyp", b"moov", b"mdat"} <= boxes:
+        raise ValueError("Kein vollständiges MP4")
+    probe = shutil.which("ffprobe")
+    if probe:
+        result = subprocess.run(
+            [
+                probe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=codec_name,width,height",
+                "-of",
+                "json",
+                str(path),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        streams = json.loads(result.stdout).get("streams", [])
+        if (
+            not streams
+            or streams[0].get("codec_name") != "h264"
+            or not streams[0].get("width")
+            or not streams[0].get("height")
+        ):
+            raise ValueError("Keine lesbare H.264-Spur")
+
+
 def finish(link: Link, folder: Path) -> tuple[float, str]:
     """Retry a stopped episode without touching any other take."""
     marker = folder / "session.json"
-    episode = json.loads(marker.read_text())["id"]
+    session = json.loads(marker.read_text())
+    episode = session["id"]
     report = link.control("stop", episode)
     target = folder / "Reachy.wav"
     if set(report["checksums"]) not in ({"Reachy.wav"}, {"Reachy.wav", "Reachy.mp4"}):
         raise ValueError("Unexpected episode contents")
-    for name, digest in report["checksums"].items():
-        link.download(episode, folder / name, digest)
+    digest = report["checksums"]["Reachy.wav"]
+    if report.get("recover") and session.get("source") == digest and target.is_file():
+        with target.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != session.get("repaired"):
+                raise FileExistsError("Die wiederhergestellte Audiospur wurde lokal geändert.")
+    else:
+        link.download(episode, target, digest)
+        if report.get("recover"):
+            _repair_header(target)
+            with target.open("rb") as stream:
+                session.update(source=digest, repaired=hashlib.file_digest(stream, "sha256").hexdigest())
+            staging = marker.with_suffix(".tmp")
+            staging.write_text(json.dumps(session))
+            staging.replace(marker)
     with wave.open(str(target), "rb") as wav:
         if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != report["rate"]:
             raise ValueError("Unerwartetes WAV-Format. Die Kopie auf Reachy bleibt erhalten.")
@@ -33,9 +120,17 @@ def finish(link: Link, folder: Path) -> tuple[float, str]:
             raise ValueError("Unvollständige Aufnahme. Die Kopie auf Reachy bleibt erhalten.")
         duration = wav.getnframes() / wav.getframerate()
     warning = report["error"]
-    if not report["peak"] and not warning:
+    if not warning and not report["peak"]:
         warning = "Keine Sprachausgabe erkannt. Reachy.wav enthält nur Stille."
     camera_warning = report.get("camera_warning", "")
+    if "Reachy.mp4" in report["checksums"]:
+        video = folder / "Reachy.mp4"
+        link.download(episode, video, report["checksums"][video.name])
+        try:
+            _check_video(video)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            logger.warning("Video check failed: %s", exc)
+            return duration, f"{warning} Video nicht bestätigt. Original bleibt auf Reachy.".strip()
     if not warning and not report.get("partial_video"):
         try:
             link.control("clean", episode)
@@ -107,7 +202,8 @@ class Recorder:
             self.phase = "warning" if warning else "done"
         except Exception as exc:
             logger.exception("Export failed")
-            self.message = f"Übertragung fehlgeschlagen. Verbindung prüfen und Export wiederholen. {exc}"
+            note = "Reachy.wav ist auf dem Mac. " if (self.folder / "Reachy.wav").exists() else ""
+            self.message = f"{note}Export fehlgeschlagen. Verbindung prüfen und Export wiederholen. {exc}"
             self.phase = "retry"
 
     def _record(self) -> None:
@@ -120,7 +216,11 @@ class Recorder:
             marker = folder / "session.json"
             marker.write_text(json.dumps({"id": episode}))
             self.folder = folder
-            reply = self.link.control("start-video" if self.video else "start", episode)
+            try:
+                reply = self.link.control("start-video" if self.video else "start", episode)
+            except (subprocess.TimeoutExpired, ConnectionError, json.JSONDecodeError):
+                # If only the acknowledgement was lost, reattach to this exact take.
+                reply = self.link.control("heartbeat", episode)
         except Exception as exc:
             logger.exception("Recording failed")
             self.message = f"Reachy nicht bereit. WLAN, SSH und Podcast Mode prüfen. {exc}"

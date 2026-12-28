@@ -28,7 +28,6 @@ def instrument(source: str) -> str:
     hooks = {
         "self._stop_event = asyncio.Event()": "self._podcast = PodcastTap()",
         "self._robot.media.start_playing()": "self._podcast.open()",
-        "self._robot.media.stop_playing()": "self._podcast.close()",
         "self._robot.media.push_audio_sample(audio_frame)": f"self._podcast.push(audio_frame, {rate})",
         "self._robot.media.push_audio_sample(chunk)": "self._podcast.push(chunk, sample_rate, self._playback_clock)",
     }
@@ -44,6 +43,14 @@ def instrument(source: str) -> str:
         source = re.sub(r"^( +)" + re.escape(line) + "$", r"\g<0>\n\1" + hook, source, flags=re.M)
     if source.count("self._podcast.push(") != source.count(".push_audio_sample("):
         raise ValueError("Unrecognized playback path")
+    runner = "        asyncio.run(runner())"
+    shutdown = '            logger.debug(f"Error stopping playback (may already be stopped): {e}")'
+    if source.count(runner) != 1 or source.count(shutdown) != 1:
+        raise ValueError("Unsupported stream lifecycle")
+    source = source.replace(
+        runner, "        try:\n    " + runner + "\n        finally:\n            self._podcast.close()"
+    )
+    source = source.replace(shutdown, shutdown + "\n        finally:\n            self._podcast.close()")
     anchor = (
         "self._playback_clock = 0.0\n"
         if "self._playback_clock = 0.0\n" in source
@@ -140,7 +147,15 @@ if __name__ == "__main__":
     if len(sys.argv) > 2:
         packages = [Path(sys.argv[2]).expanduser()]
     else:
-        packages = list(home.glob(f"**/apps_venv/lib/python*/site-packages/{PACKAGE}"))
+        packages = []
+        for parent, directories, _ in os.walk(home):
+            if "apps_venv" in directories:
+                packages.extend((Path(parent) / "apps_venv").glob(f"lib/python*/site-packages/{PACKAGE}"))
+            directories[:] = [
+                name
+                for name in directories
+                if name not in {".cache", ".git", "apps_venv", "node_modules", "site-packages"}
+            ]
     if len(packages) != 1:
         sys.exit(f"Expected one Conversation App under apps_venv, found {packages}. Pass the package path explicitly.")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)

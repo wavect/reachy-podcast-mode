@@ -1,5 +1,6 @@
 """SSH transport for the studio."""
 
+import os
 import re
 import json
 import shlex
@@ -50,6 +51,8 @@ class Link:
         result = subprocess.run(
             [*self.ssh, command], capture_output=True, timeout=300 if action == "stop" else 15, text=True
         )
+        if result.returncode == 255:
+            raise ConnectionError(result.stderr.strip() or "SSH failed")
         if result.returncode:
             raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "SSH failed")
         return json.loads(result.stdout)
@@ -60,15 +63,27 @@ class Link:
             raise ValueError("Invalid episode")
         if target.name not in ("Reachy.wav", "Reachy.mp4"):
             raise ValueError("Invalid media filename")
+        if target.exists():
+            with target.open("rb") as existing:
+                if hashlib.file_digest(existing, "sha256").hexdigest() == expected:
+                    return
+            raise FileExistsError(f"{target.name} wurde lokal geändert. Bitte vor dem Wiederholen umbenennen.")
         partial = target.with_suffix(target.suffix + ".partial")
-        with partial.open("wb") as stream:
+        if partial.is_symlink():
+            raise ValueError("Invalid partial file")
+        with partial.open("ab") as stream:
+            offset = stream.tell()
+            remote = f"~/.local/share/reachy-podcast/{episode}/{target.name}"
             subprocess.run(
-                [*self.ssh, f"cat ~/.local/share/reachy-podcast/{episode}/{target.name}"],
+                [*self.ssh, f"tail -c +{offset + 1} {remote}"],
                 stdout=stream,
                 check=True,
                 timeout=3600,
             )
+            os.fsync(stream.fileno())
         with partial.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-                raise OSError("Unvollständige Übertragung. Export erneut versuchen.")
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != expected:
+            partial.unlink()
+            raise OSError("Unvollständige Übertragung. Export erneut versuchen.")
         partial.replace(target)
