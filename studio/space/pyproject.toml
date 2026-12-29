@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reachy_podcast_mode"
-version = "1.0.0"
+version = "1.0.1"
 description = "Digital playback capture for Reachy Mini Wireless with Conversation App 1.3.1"
 requires-python = ">=3.11"
 

@@ -18,6 +18,7 @@ from reachy_mini.io.jsonrpc import JsonRpcError
 import reachy_mini_conversation_app.console as console_mod
 from reachy_mini_conversation_app.config import HF_AVAILABLE_VOICES, config
 from reachy_mini_conversation_app.console import LocalStream
+from reachy_mini_conversation_app.podcast import startup_page
 from reachy_mini_conversation_app.streaming import AdditionalOutputs
 from reachy_mini_conversation_app.rfid_routes import RfidController
 from reachy_mini_conversation_app.profile_voices import read_profile_voice_override
@@ -143,6 +144,29 @@ def test_rest_api_is_removed_in_favor_of_rpc() -> None:
     assert client.get("/api/v1/conversation_events").status_code == 404
 
     # ...but /rpc drives it fine.
+    assert _rpc_call(app, "conversation.status")["result"]["backend"]
+
+
+def test_podcast_startup_page_yields_to_settings_ui() -> None:
+    """The desktop client opens the webview before the conversation is initialized."""
+    app = FastAPI()
+    app.add_api_route("/", startup_page, methods=["GET", "HEAD"], include_in_schema=False)
+    client = TestClient(app)
+    assert client.head("/").status_code == 200
+    early = client.get("/?embedded=true")
+    assert early.status_code == 200
+    assert early.headers["cache-control"] == "no-store"
+    assert 'http-equiv="refresh" content="1"' in early.text
+    assert client.get("/missing").status_code == 404
+
+    robot = SimpleNamespace(media=SimpleNamespace(audio=None, backend=None))
+    stream = LocalStream(MagicMock(), robot, settings_app=app)
+    stream._init_settings_ui_if_needed()
+    ready = client.get("/?embedded=true")
+    assert ready.status_code == 200
+    assert 'http-equiv="refresh"' not in ready.text
+    assert "/static/js/main.js" in ready.text
+    assert client.get("/static/js/main.js").status_code == 200
     assert _rpc_call(app, "conversation.status")["result"]["backend"]
 
 

@@ -22,7 +22,7 @@ Record Reachy Mini Wireless’s digital voice as an editing track, with the paus
 
 If `reachy_podcast_mode` is already installed and your Mac is set up, **start with launcher 02**. You can skip the installer.
 
-1. In the robot dashboard, stop the official Conversation App if it is running. Start **reachy_podcast_mode**. Confirm that Reachy responds with the expected personality. Starting the app alone does not start a take.
+1. In the robot dashboard, stop the official Conversation App if it is running. Start **reachy_podcast_mode**. The dashboard briefly shows **Starting Reachy Podcast Mode…** and opens the Conversation interface automatically. Confirm that Reachy responds with the expected personality. Starting the app alone does not start a take.
 2. On the Mac, open **02 - Podcast Studio.command**. The controls open at [127.0.0.1:8765](http://127.0.0.1:8765). Keep the Terminal window open and the Mac awake on the same network through export.
 3. For optional video, enable the camera in the conversation settings and tick **Video mitaufnehmen** in Studio. Leave it unchecked for audio only.
 4. Click **Aufnahme starten** and wait for **Aufnahme**. Start your separate recording and have Reachy say a short phrase you can use to align the tracks in your editor.

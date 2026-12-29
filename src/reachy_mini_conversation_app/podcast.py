@@ -17,6 +17,7 @@ from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import NDArray
+from fastapi.responses import HTMLResponse
 
 
 if sys.platform != "win32":
@@ -27,6 +28,18 @@ logger = logging.getLogger(__name__)
 
 
 _HEADER = struct.Struct("<4sI4s4sIHHIIHH4sI")
+
+
+async def startup_page() -> HTMLResponse:
+    """Let early dashboard requests retry the same URL until the conversation UI takes over."""
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="refresh" content="1"><title>Reachy Podcast Mode</title>'
+        "<style>body{background:#1e1e1e;color:#eee;font:16px system-ui;margin:2rem}</style>"
+        '<p role="status">Starting Reachy Podcast Mode…</p></html>',
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 class _Timeline:

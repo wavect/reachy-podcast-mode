@@ -15,6 +15,7 @@ from pathlib import Path
 
 PACKAGE = "reachy_mini_conversation_app"
 APP = "reachy_podcast_mode"
+VERSION = "1.0.1"
 
 
 def instrument(source: str) -> str:
@@ -68,6 +69,8 @@ def instrument(source: str) -> str:
     if "import PodcastTap" not in source or any(hook not in source for line, hook in hooks.items() if line in source):
         raise ValueError("Unsupported imports or lifecycle")
     source = source.replace("Path(__file__).parent", 'Path(__file__).parent.parent / "reachy_mini_conversation_app"')
+    # The desktop client probes the root with HEAD before it opens the webview.
+    source = source.replace('@settings_app.get("/")', '@settings_app.api_route("/", methods=["GET", "HEAD"])')
     compile(source, "console.py", "exec")
     return source
 
@@ -89,18 +92,33 @@ def build_wheel(package: Path, modules: dict[str, str], directory: Path) -> Path
         "os.path.dirname(os.path.abspath(__file__))",
         "os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'reachy_mini_conversation_app')",
     )
-    info = f"{APP}-1.0.0.dist-info"
+    # The SDK starts serving HTTP before run() connects the conversation backend.
+    # LocalStream removes the temporary route when it mounts the full UI.
+    init = "        super().__init__(*args, **kwargs)"
+    if "    def __init__(" not in main:
+        run = "    def run(self, reachy_mini:"
+        main = main.replace(run, "    def __init__(self, *args, **kwargs):\n" + init + "\n\n" + run, 1)
+    if main.count(init) != 1 or "_detach_framework_root_routes(settings_app)" not in console:
+        raise ValueError("Unrecognized dashboard startup sequence")
+    main = main.replace(
+        init,
+        init + "\n"
+        "        if self.settings_app is not None:\n"
+        "            from reachy_podcast_mode.podcast import startup_page\n"
+        '            self.settings_app.add_api_route("/", startup_page, methods=["GET", "HEAD"], include_in_schema=False)',
+    )
+    info = f"{APP}-{VERSION}.dist-info"
     files = {
         f"{APP}/__init__.py": '"""Reachy Podcast Mode."""',
         f"{APP}/main.py": main,
         f"{APP}/console.py": console,
         f"{APP}/podcast.py": modules["podcast"],
         f"{APP}/podcast_camera.py": modules["camera"],
-        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {APP}\nVersion: 1.0.0\nRequires-Dist: reachy-mini-conversation-app\n",
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {APP}\nVersion: {VERSION}\nRequires-Dist: reachy-mini-conversation-app\n",
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: reachy-podcast-mode\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": f"[reachy_mini_apps]\n{APP} = {APP}.main:ReachyMiniConversationApp\n",
     }
-    wheel = directory / f"{APP}-1.0.0-py3-none-any.whl"
+    wheel = directory / f"{APP}-{VERSION}-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         records = []
         for name, text in files.items():
