@@ -53,9 +53,9 @@ html.embedded{background:#faf9f4}
 <div class="track"><b>01</b><strong>Reachys Stimme</strong><span>Digital · mit Gesprächspausen</span></div>
 <div class="track"><b>02</b><strong>Kamerabild</strong><label for="video">Video mitaufnehmen <input id="video" type="checkbox"></label></div>
 <div class="agenda">
-<label for="agenda">Agenda der Folge <small id="count">Optional · 0 / 6000</small></label>
+<label for="agenda">Agenda der Folge <small id="sync"></small><small id="count">Optional · 0 / 6000</small></label>
 <textarea id="agenda" rows="3" maxlength="6000" autocomplete="off" aria-describedby="agenda-hint" placeholder="Thema, Fragen und Reihenfolge&#10;1. Was hat dich diese Woche überrascht?&#10;2. Frag nach einem konkreten Beispiel."></textarea>
-<div id="agenda-hint">Beim Start geht die Agenda an Reachys KI-Anbieter. Sie gilt für diese Aufnahme. Die Personality bleibt unverändert.</div>
+<div id="agenda-hint">REC ALL übernimmt die lokal gespeicherten Angaben. Beim Start geht die Agenda an Reachys KI-Anbieter. Sie gilt für diese Aufnahme. Die Personality bleibt unverändert.</div>
 </div>
 <div class="control"><small>Export nach dem Stopp</small><button id="action" disabled>Aufnahme starten</button></div>
 <p id="message" aria-live="polite"></p>
@@ -71,20 +71,57 @@ if(location.pathname==='/embedded'){
 const el=id=>document.getElementById(id), video=el('video'), button=el('action')
 const names={idle:'Bereit',connecting:'Verbinde …',recording:'Aufnahme',exporting:'Export läuft',retry:'Export offen',done:'Gespeichert',warning:'Bitte prüfen',error:'Fehler'}
 const agenda=el('agenda')
-agenda.oninput=()=>{el('count').textContent='Optional · '+agenda.value.length+' / 6000'}
-let phase='idle',busy=false
+function count(){el('count').textContent='Optional · '+agenda.value.length+' / 6000'}
+let phase='idle',busy=false,revision=null,dirty=false,saving=false,conflict=false
+async function control(payload){
+  const response=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+  const result=await response.json()
+  if(!response.ok)throw Error(result.error||'Studio nicht erreichbar')
+  return result
+}
+async function saveDraft(){
+  if(saving||conflict||revision===null)return
+  saving=true
+  try{
+    while(dirty){
+      dirty=false
+      const saved=await control({action:'draft',agenda:agenda.value,video:video.checked,revision})
+      revision=saved.revision
+    }
+    el('sync').textContent='Lokal gespeichert'
+  }catch(error){
+    conflict=true
+    el('sync').textContent=error.message+' REC ALL noch nicht drücken.'
+  }finally{saving=false;refresh()}
+}
+agenda.oninput=video.onchange=()=>{
+  count();dirty=true
+  el('sync').textContent='Speichere …'
+  saveDraft();refresh()
+}
+agenda.disabled=video.disabled=true
 function refresh(){
   const live=phase==='recording',retry=phase==='retry'
-  video.disabled=live||retry||busy||['connecting','exporting'].includes(phase)
+  video.disabled=revision===null||live||retry||busy||['connecting','exporting'].includes(phase)
   agenda.disabled=video.disabled
-  button.disabled=busy||(!live&&!retry&&video.disabled)
+  button.disabled=busy||(!live&&!retry&&(video.disabled||saving||conflict))
   button.textContent=live?'Stoppen und exportieren':retry?'Export wiederholen':'Aufnahme starten'
 }
 
 async function poll(){
   try{
+    const seen=revision
     const s=await (await fetch('/status')).json()
-    if(['done','warning'].includes(s.phase)&&phase!==s.phase){agenda.value='';agenda.oninput()}
+    if(!saving&&!dirty&&!conflict&&!busy&&!['connecting','recording','exporting','retry'].includes(s.phase)){
+      const draft=await control({action:'draft'})
+      if(!saving&&!dirty&&!conflict&&!busy&&draft.revision!==revision&&revision===seen){
+        revision=draft.revision
+        agenda.value=draft.agenda
+        video.checked=draft.video
+        count()
+        el('sync').textContent=draft.agenda||draft.video?'Lokal gespeichert':''
+      }
+    }
     phase=s.phase
     document.body.dataset.phase=phase
     el('mode').textContent=names[phase]
@@ -101,8 +138,7 @@ button.onclick=async()=>{
   busy=true;refresh()
   try{
     const action=phase==='recording'?'stop':phase==='retry'?'retry':'start'
-    const result=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,video:video.checked,agenda:action==='start'?agenda.value:''})})
-    if(!result.ok)throw Error((await result.json()).error)
+    await control({action})
   }catch(e){el('message').textContent=e.message}
   finally{busy=false}
 }

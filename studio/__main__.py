@@ -4,6 +4,7 @@ import sys
 import json
 import logging
 import argparse
+import threading
 import subprocess
 import webbrowser
 from pathlib import Path
@@ -16,6 +17,12 @@ from .recorder import Recorder, finish
 def serve(recorder: Recorder, port: int, browser: bool) -> None:
     """Serve the local controller and allow its embedded view only on the configured robot."""
     origin = f"http://127.0.0.1:{port}"
+
+    draft_lock = threading.Lock()
+    draft_agenda = ""
+    draft_video = False
+    revision = 0
+    submitted = False
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, body: bytes, kind: str = "application/json", status: int = 200) -> None:
@@ -43,7 +50,7 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
         def do_GET(self) -> None:
             if self.headers.get("Host") != origin[7:]:
                 self.send_error(403)
-            elif self.path in ("/", "/embedded"):
+            elif self.path in ("/", "/embedded", "/rec-all"):
                 self.reply((STUDIO / "index.html").read_bytes(), "text/html")
             elif self.path == "/status":
                 self.reply(
@@ -62,6 +69,7 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
                 self.send_error(404)
 
         def do_POST(self) -> None:
+            nonlocal draft_agenda, draft_video, revision, submitted
             if (
                 self.headers.get("Origin") != origin
                 or self.headers.get("Host") != origin[7:]
@@ -76,7 +84,35 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
                 request = json.loads(self.rfile.read(size))
                 if not isinstance(request, dict):
                     raise ValueError("Invalid request")
-                recorder.command(request["action"], request.get("video") is True, request.get("agenda", ""))
+                action = request["action"]
+                with draft_lock:
+                    if submitted and recorder.phase in ("done", "warning"):
+                        draft_agenda, draft_video, submitted = "", False, False
+                        revision += 1
+                    if action == "draft":
+                        if "agenda" in request:
+                            if recorder.phase not in ("idle", "done", "warning", "error"):
+                                raise RuntimeError("Das Studio ist gerade beschäftigt.")
+                            if request.get("revision") != revision:
+                                raise RuntimeError("Entwurf in einem anderen Fenster geändert. Bitte neu laden.")
+                            agenda = request["agenda"]
+                            if not isinstance(agenda, str) or len(agenda) > 6000:
+                                raise ValueError("Die Agenda darf höchstens 6000 Zeichen enthalten.")
+                            agenda.encode("utf-8")
+                            draft_agenda, draft_video = agenda, request.get("video") is True
+                            revision += 1
+                        draft = {"agenda": draft_agenda, "video": draft_video, "revision": revision}
+                        self.reply(json.dumps(draft).encode())
+                        return
+                    if action == "start":
+                        # A hardware button sends just the action. The UI can also supply explicit values.
+                        agenda = request.get("agenda", draft_agenda)
+                        video = request.get("video", draft_video) is True
+                        recorder.command("start", video, agenda)
+                        draft_agenda, draft_video, submitted = agenda, video, True
+                        revision += 1
+                    else:
+                        recorder.command(action)
                 self.reply(b"{}")
             except (KeyError, TypeError, ValueError, RuntimeError) as exc:
                 self.reply(json.dumps({"error": str(exc)}).encode(), status=400)

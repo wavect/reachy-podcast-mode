@@ -28,7 +28,7 @@ Record Reachy Mini Wireless’s digital voice as an editing track, with the paus
 4. Click **Aufnahme starten** and wait for **Aufnahme**. Start your separate recording and have Reachy say a short phrase you can use to align the tracks in your editor.
 5. Click **Stoppen und exportieren** while the robot app is still running. Wait for **Gespeichert** before closing Studio. Open the folder shown under **Speicherort**. Each take gets its own dated folder in `Episodes` beside the repository.
 
-Closing the panel leaves a running recording and your agenda draft in place. Reopen it to stop and export. If the button is missing, check that the running app is named `reachy_podcast_mode` and reopen the dashboard after an update.
+A connected recording button that sends `{"action":"start"}` to the local Studio controller uses the agenda and video selection shown after **Lokal gespeichert**. The helper keeps this draft in memory until export or restart. Closing the panel leaves a running recording and your agenda draft in place. Reopen it to stop and export. If the button is missing, check that the running app is named `reachy_podcast_mode` and reopen the dashboard after an update.
 
 If you see **Mac-Helfer starten** while Studio already works in your browser, update the Mac checkout. Once any export has finished, stop the old helper with **Ctrl+C** in its Terminal, reopen **02 - Podcast Studio.command** and click **Erneut verbinden**. This fix requires no robot reinstall.
 
