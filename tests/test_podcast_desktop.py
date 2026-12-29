@@ -43,7 +43,7 @@ def test_only_configured_dashboard_can_embed_studio(tmp_path: Path, monkeypatch:
     thread = threading.Thread(target=studio.serve, args=(recorder, server.server_port, False), daemon=True)
     thread.start()
     try:
-        for path, parents in [("/", "'none'"), ("/status", "'none'"), ("/embedded", address)]:
+        for path, parents in [("/", "'none'"), ("/status", "'none'"), ("/embedded", address + " tauri://localhost")]:
             with urlopen(origin + path, timeout=3) as response:
                 assert response.headers["Content-Security-Policy"].endswith("frame-ancestors " + parents)
                 if path == "/embedded":

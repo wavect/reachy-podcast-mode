@@ -26,7 +26,11 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
             ancestors = "'none'"
             if self.path == "/embedded" and status == 200:
                 try:
-                    ancestors = " ".join(recorder.link.dashboard_origins()) or ancestors
+                    # WebKit checks every ancestor. Reachy Mini Control wraps the
+                    # robot dashboard in its own Tauri window on macOS.
+                    dashboards = recorder.link.dashboard_origins()
+                    if dashboards:
+                        ancestors = " ".join([*dashboards, "tauri://localhost"])
                 except (OSError, subprocess.SubprocessError) as exc:
                     logging.warning("Could not resolve Reachy dashboard for embedding: %s", exc)
             self.send_header(

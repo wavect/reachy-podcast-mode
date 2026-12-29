@@ -30,7 +30,9 @@ Record Reachy Mini Wireless’s digital voice as an editing track, with the paus
 
 Closing the panel leaves a running recording and your agenda draft in place. Reopen it to stop and export. If the button is missing, check that the running app is named `reachy_podcast_mode` and reopen the dashboard after an update.
 
-The controller listens on the Mac’s loopback interface. Its embedded view allows the configured SSH destination on port 7860. If the dashboard uses a different address, the helper is running on a custom port or your browser blocks embedding, open Studio directly on the Mac.
+If you see **Mac-Helfer starten** while Studio already works in your browser, update the Mac checkout. Once any export has finished, stop the old helper with **Ctrl+C** in its Terminal, reopen **02 - Podcast Studio.command** and click **Erneut verbinden**. This fix requires no robot reinstall.
+
+The controller listens on the Mac’s loopback interface. Its embedded view allows the configured SSH destination on port 7860 and the outer macOS desktop window (`tauri://localhost`). If the dashboard uses a different address, the helper is running on a custom port or your browser blocks embedding, open Studio directly on the Mac.
 
 Before a long session, try a short take with two replies and a pause. Check the WAV, any requested video and the timing against your main recording. Keep Reachy’s speaker low enough to limit bleed into your microphone.
 
