@@ -24,11 +24,23 @@ If `reachy_podcast_mode` is already installed and your Mac is set up, **start wi
 
 1. In the robot dashboard, stop the official Conversation App if it is running. Start **reachy_podcast_mode**. The dashboard briefly shows **Starting Reachy Podcast Mode…** and opens the Conversation interface automatically. Confirm that Reachy responds with the expected personality. Starting the app alone does not start a take.
 2. On the Mac, open **02 - Podcast Studio.command**. The controls open at [127.0.0.1:8765](http://127.0.0.1:8765). Keep the Terminal window open and the Mac awake on the same network through export.
-3. For optional video, enable the camera in the conversation settings and tick **Video mitaufnehmen** in Studio. Leave it unchecked for audio only.
+3. Optionally paste your [episode agenda](#episode-agenda) into **Agenda der Folge**. For optional video, enable the camera in the conversation settings and tick **Video mitaufnehmen** in Studio. Leave it unchecked for audio only.
 4. Click **Aufnahme starten** and wait for **Aufnahme**. Start your separate recording and have Reachy say a short phrase you can use to align the tracks in your editor.
 5. Click **Stoppen und exportieren** while the robot app is still running. Wait for **Gespeichert** before closing Studio. Open the folder shown under **Speicherort**. Each take gets its own dated folder in `Episodes` beside the repository.
 
 Before a long session, try a short take with two replies and a pause. Check the WAV, any requested video and the timing against your main recording. Keep Reachy’s speaker low enough to limit bleed into your microphone.
+
+## Episode agenda
+
+With Podcast Mode **1.1.0** and the matching Mac controller, paste up to 6,000 characters in **Agenda der Folge** before you start. Use one topic or question per line. For example,
+
+> 1. Start by asking what went wrong in our first recording.
+> 2. Ask for a concrete example of what we changed.
+> 3. Finish with one practical tip for a new host.
+
+Studio sends the outline over SSH when you start recording. Reachy adds it to the active AI session alongside the existing personality and language. Wait for **Aufnahme**, then introduce the topic. The outline guides the conversation. You can change direction at any time. Leave the field blank for a regular take.
+
+The configured AI provider receives the notes. Podcast Mode removes the temporary agenda file after reading it, resets the session instructions at stop and clears the text box on export. It does not edit your saved personality. Conversation history and any enabled memory can still include topics you discussed. If the connection fails, check Studio for a warning and restart Podcast Mode before the next episode if needed.
 
 ## First-time setup
 

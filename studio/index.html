@@ -28,6 +28,10 @@ button:enabled:hover{background:#ff8259}button:active{transform:translateY(2px);
 small{white-space:nowrap;color:#526058}p{margin:22px 0 0;font-size:14px}footer{margin:24px 4px;color:#57635b;overflow-wrap:anywhere}code{display:block;color:#273d32;margin-top:4px}
 body:is([data-phase=error],[data-phase=warning],[data-phase=retry]) p{color:#ad3814}
 @media(max-width:540px){.chip{display:none}.control{align-items:stretch;flex-direction:column-reverse}small{text-align:center}.track{grid-template-columns:22px 1fr;gap:7px}.track span,label{grid-column:2;text-align:left;justify-content:start}.display{padding:16px}}
+.agenda{padding-top:18px}.agenda label{justify-content:start;font-size:16px}.agenda small{margin-left:auto}
+textarea{display:block;width:100%;margin:10px 0 6px;padding:12px 14px;resize:vertical;min-height:84px;border:1px solid #aeb8b0;border-radius:10px;background:#fffefa;color:inherit;font:inherit;font-size:15px}
+textarea:focus{outline:2px solid #27624c;outline-offset:2px}textarea:disabled{background:#eeefe9;opacity:1}
+#agenda-hint{font-size:13px;color:#526058}
 </style>
 <main>
 <header><div class="brand">
@@ -43,6 +47,11 @@ body:is([data-phase=error],[data-phase=warning],[data-phase=retry]) p{color:#ad3
 </div>
 <div class="track"><b>01</b><strong>Reachys Stimme</strong><span>Digital · mit Gesprächspausen</span></div>
 <div class="track"><b>02</b><strong>Kamerabild</strong><label for="video">Video mitaufnehmen <input id="video" type="checkbox"></label></div>
+<div class="agenda">
+<label for="agenda">Agenda der Folge <small id="count">Optional · 0 / 6000</small></label>
+<textarea id="agenda" rows="3" maxlength="6000" autocomplete="off" aria-describedby="agenda-hint" placeholder="Thema, Fragen und Reihenfolge&#10;1. Was hat dich diese Woche überrascht?&#10;2. Frag nach einem konkreten Beispiel."></textarea>
+<div id="agenda-hint">Beim Start geht die Agenda an Reachys KI-Anbieter. Sie gilt für diese Aufnahme. Die Personality bleibt unverändert.</div>
+</div>
 <div class="control"><small>Export nach dem Stopp</small><button id="action" disabled>Aufnahme starten</button></div>
 <p id="message" aria-live="polite"></p>
 </div>
@@ -51,10 +60,13 @@ body:is([data-phase=error],[data-phase=warning],[data-phase=retry]) p{color:#ad3
 <script>
 const el=id=>document.getElementById(id), video=el('video'), button=el('action')
 const names={idle:'Bereit',connecting:'Verbinde …',recording:'Aufnahme',exporting:'Export läuft',retry:'Export offen',done:'Gespeichert',warning:'Bitte prüfen',error:'Fehler'}
+const agenda=el('agenda')
+agenda.oninput=()=>{el('count').textContent='Optional · '+agenda.value.length+' / 6000'}
 let phase='idle',busy=false
 function refresh(){
   const live=phase==='recording',retry=phase==='retry'
   video.disabled=live||retry||busy||['connecting','exporting'].includes(phase)
+  agenda.disabled=video.disabled
   button.disabled=busy||(!live&&!retry&&video.disabled)
   button.textContent=live?'Stoppen und exportieren':retry?'Export wiederholen':'Aufnahme starten'
 }
@@ -62,6 +74,7 @@ function refresh(){
 async function poll(){
   try{
     const s=await (await fetch('/status')).json()
+    if(['done','warning'].includes(s.phase)&&phase!==s.phase){agenda.value='';agenda.oninput()}
     phase=s.phase
     document.body.dataset.phase=phase
     el('mode').textContent=names[phase]
@@ -78,7 +91,7 @@ button.onclick=async()=>{
   busy=true;refresh()
   try{
     const action=phase==='recording'?'stop':phase==='retry'?'retry':'start'
-    const result=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,video:video.checked})})
+    const result=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,video:video.checked,agenda:action==='start'?agenda.value:''})})
     if(!result.ok)throw Error((await result.json()).error)
   }catch(e){el('message').textContent=e.message}
   finally{busy=false}

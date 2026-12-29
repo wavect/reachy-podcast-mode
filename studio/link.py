@@ -39,17 +39,26 @@ class Link:
         subprocess.run(
             [*self.ssh, shlex.join(args)],
             input=json.dumps(
-                {"podcast": module.read_text(), "camera": module.with_name("podcast_camera.py").read_text()}
+                {
+                    "podcast": module.read_text(),
+                    "camera": module.with_name("podcast_camera.py").read_text(),
+                    "agenda": module.with_name("podcast_agenda.py").read_text(),
+                }
             ).encode(),
             check=True,
             timeout=120,
         )
 
-    def control(self, action: str, episode: str) -> dict:
+    def control(self, action: str, episode: str, agenda: str = "") -> dict:
         """Exchange a single request and a JSON response."""
         command = shlex.join(["python3", "-c", self.remote, action, episode])
         result = subprocess.run(
-            [*self.ssh, command], capture_output=True, timeout=300 if action == "stop" else 15, text=True
+            [*self.ssh, command],
+            input=agenda,
+            capture_output=True,
+            timeout=300 if action == "stop" else 15,
+            text=True,
+            encoding="utf-8",
         )
         if result.returncode == 255:
             raise ConnectionError(result.stderr.strip() or "SSH failed")

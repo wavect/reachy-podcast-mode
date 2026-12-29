@@ -18,6 +18,7 @@ def stage(target: Path) -> None:
     """Generate the same playback hooks as the local installer using a known upstream release."""
     source = ROOT / "src" / PACKAGE
     modules = {"podcast": (source / "podcast.py").read_text(), "camera": (source / "podcast_camera.py").read_text()}
+    modules["agenda"] = (source / "podcast_agenda.py").read_text()
     with tempfile.TemporaryDirectory() as work:
         base = Path(work)
         for name in ("main.py", "console.py"):
@@ -29,7 +30,7 @@ def stage(target: Path) -> None:
         package = target / APP
         package.mkdir()
         with zipfile.ZipFile(wheel) as archive:
-            for name in ("main.py", "console.py", "podcast.py", "podcast_camera.py"):
+            for name in ("main.py", "console.py", "podcast.py", "podcast_camera.py", "podcast_agenda.py"):
                 code = archive.read(f"{APP}/{name}").decode()
                 if name == "main.py":
                     code = code.replace("ReachyMiniConversationApp", "ReachyPodcastMode")

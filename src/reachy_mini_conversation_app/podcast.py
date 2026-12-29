@@ -8,12 +8,13 @@ import time
 import queue
 import shutil
 import struct
+import asyncio
 import logging
 import threading
 import subprocess
-from typing import BinaryIO
+from typing import Any, BinaryIO
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 
 import numpy as np
 from numpy.typing import NDArray
@@ -103,6 +104,8 @@ class PodcastTap:
 
     def __init__(self, root: Path | None = None, camera_enabled: Callable[[], bool] | None = None) -> None:
         """Use a private control directory shared with the SSH controller."""
+        self.agenda = ""
+        self.refresh: Callable[[], Coroutine[Any, Any, bool]] | None = None
         self.camera_enabled = camera_enabled
         self.root = root or Path.home() / ".local/share/reachy-podcast"
         self._closed = threading.Event()
@@ -116,6 +119,8 @@ class PodcastTap:
             return
         try:
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self.refresh is not None:
+                (self.root / "agenda-supported").touch()
         except OSError:
             logger.exception("Cannot prepare recording storage. Conversation will continue.")
             return
@@ -128,6 +133,11 @@ class PodcastTap:
         self._closed.set()
         if self._worker:
             self._worker.join(timeout=6)
+        if self.refresh is not None:
+            try:
+                (self.root / "agenda-supported").unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Cannot remove the agenda capability marker")
 
     def push(self, samples: NDArray[np.float32], rate: int, scheduled: float | None = None) -> None:
         """Copy only buffers actually submitted to the SDK."""
@@ -164,19 +174,57 @@ class PodcastTap:
                 if (
                     not (folder / "Reachy.wav").exists()
                     and not (folder / "done").exists()
+                    and not (folder / "agenda-error").exists()
                     and time.time() - active.stat().st_mtime < 90
                 ):
                     with (folder / "request").open("rb") as request:
                         if sys.platform != "win32":
                             fcntl.flock(request, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         if not (folder / "Reachy.wav").exists() and os.fstat(request.fileno()).st_nlink > 1:
-                            self._record(folder)
+                            self._take(folder)
             except FileNotFoundError:
                 # The controller can cancel a pending request between exists() and read_text().
                 continue
             except OSError:
                 logger.exception("Podcast storage unavailable")
                 self._closed.wait(1)
+
+    def _refresh_agenda(self) -> bool:
+        if self.refresh is None:
+            return False
+
+        async def update() -> bool:
+            assert self.refresh is not None
+            return await asyncio.wait_for(self.refresh(), timeout=3)
+
+        try:
+            return asyncio.run(update())
+        except Exception as exc:
+            # Provider exceptions can contain the prompt.
+            logger.warning("Episode instructions update failed (%s)", type(exc).__name__)
+            return False
+
+    def _take(self, folder: Path) -> None:
+        brief = folder / "agenda"
+        try:
+            if brief.exists():
+                self.agenda = brief.read_text(encoding="utf-8")
+                brief.unlink()
+                if not self._refresh_agenda():
+                    self.agenda = ""
+                    self._refresh_agenda()
+                    (folder / "agenda-error").touch()
+                    return
+                if (folder / "request").stat().st_nlink < 2:
+                    return
+                (folder / "agenda-ready").touch()
+            self._record(folder)
+        finally:
+            if self.agenda:
+                self.agenda = ""
+                if not self._refresh_agenda():
+                    (folder / "agenda-warning").touch()
+        (folder / "summary").replace(folder / "done")
 
     def _record(self, folder: Path) -> None:
         frames: queue.Queue[tuple[float, int, bytes]] = queue.Queue(maxsize=256)
@@ -289,4 +337,3 @@ class PodcastTap:
             "peak": timeline.peak if timeline else 0.0,
         }
         (folder / "summary").write_text(json.dumps(summary))
-        (folder / "summary").replace(folder / "done")

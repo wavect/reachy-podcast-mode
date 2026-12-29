@@ -77,10 +77,12 @@ def _report(folder: Path) -> dict[str, object]:
         report["camera_warning"] = warning.read_text()
     elif (folder / "requested").exists() and len(files) == 1:
         report["camera_warning"] = "Kein Video. Kamera-Einstellung und Hardware-Encoder prüfen."
+    if (folder / "agenda-warning").exists():
+        report["agenda_warning"] = "Agenda konnte nicht zurückgesetzt werden. Bitte Podcast Mode neu starten."
     return {**report, "checksums": checksums}
 
 
-def control(root: Path, action: str, episode: str) -> dict[str, object]:
+def control(root: Path, action: str, episode: str, agenda: str = "") -> dict[str, object]:
     """Coordinate the owner-only capture directory with the running app."""
     if not re.fullmatch("[0-9a-f]{32}", episode):
         raise ValueError("Invalid episode")
@@ -88,6 +90,10 @@ def control(root: Path, action: str, episode: str) -> dict[str, object]:
     active = root / "active"
     done = folder / "done"
     if action in ("start", "start-video"):
+        if len(agenda) > 6000:
+            raise ValueError("Die Agenda darf höchstens 6000 Zeichen enthalten.")
+        if agenda and not (root / "agenda-supported").is_file():
+            raise RuntimeError("Für die Agenda bitte Podcast Mode ab 1.1.0 installieren und starten.")
         if active.exists():
             if time.time() - active.stat().st_mtime <= 95:
                 raise FileExistsError("Eine andere Aufnahme läuft bereits.")
@@ -98,18 +104,34 @@ def control(root: Path, action: str, episode: str) -> dict[str, object]:
             (folder / "requested").touch()
         request = folder / "request"
         request.write_text(episode)
-        os.link(request, active)
-        for _ in range(60):
+        brief = folder / "agenda"
+        try:
+            if agenda:
+                brief.write_text(agenda, encoding="utf-8")
+            os.link(request, active)
+            for _ in range(160 if agenda else 60):
+                if done.exists() or (folder / "agenda-error").exists():
+                    break
+                if (folder / "ready").exists() and (folder / "ready").stat().st_size:
+                    if agenda and not (folder / "agenda-ready").exists():
+                        break
+                    return {"elapsed": time.monotonic() - float((folder / "ready").read_text())}
+                time.sleep(0.05)
+            if active.exists() and active.read_text() == episode:
+                active.unlink(missing_ok=True)
             if done.exists():
-                break
-            if (folder / "ready").exists() and (folder / "ready").stat().st_size:
-                return {"elapsed": time.monotonic() - float((folder / "ready").read_text())}
-            time.sleep(0.05)
-        if active.exists() and active.read_text() == episode:
-            active.unlink(missing_ok=True)
-        if done.exists():
-            raise RuntimeError(json.loads(done.read_text())["error"])
-        raise RuntimeError("Bitte reachy_podcast_mode im Dashboard starten.")
+                raise RuntimeError(json.loads(done.read_text())["error"])
+            if agenda:
+                raise RuntimeError("Agenda nicht übernommen. Gesprächsverbindung prüfen und erneut starten.")
+            raise RuntimeError("Bitte reachy_podcast_mode im Dashboard starten.")
+        finally:
+            brief.unlink(missing_ok=True)
+            if (
+                not (folder / "ready").exists()
+                and not _writer_running(folder)
+                and not (folder / "Reachy.wav").exists()
+            ):
+                shutil.rmtree(folder)
     if action == "heartbeat":
         if not active.exists() or active.read_text() != episode or done.exists() or not _writer_running(folder):
             raise RuntimeError("Reachy recording ended early")
@@ -142,4 +164,5 @@ if __name__ == "__main__":
     root = Path.home() / ".local/share/reachy-podcast"
     if not root.is_dir():
         sys.exit("Install Podcast Mode on Reachy first.")
-    print(json.dumps(control(root, sys.argv[1], sys.argv[2])))
+    brief_text = sys.stdin.buffer.read(24001).decode("utf-8") if sys.argv[1] in ("start", "start-video") else ""
+    print(json.dumps(control(root, sys.argv[1], sys.argv[2], brief_text)))

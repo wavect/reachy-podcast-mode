@@ -138,7 +138,7 @@ def finish(link: Link, folder: Path) -> tuple[float, str]:
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             logger.warning("Could not remove the verified Pi copy: %s", exc)
             warning = "WAV gespeichert. Aufräumen der temporären Dateien fehlgeschlagen."
-    return duration, " ".join(filter(None, [warning, camera_warning]))
+    return duration, " ".join(filter(None, [warning, camera_warning, report.get("agenda_warning", "")]))
 
 
 class Recorder:
@@ -164,8 +164,11 @@ class Recorder:
         """Show elapsed Pi time between status checks."""
         return time.monotonic() - self.started if self.phase == "recording" else self._duration
 
-    def command(self, action: str, video: bool = False) -> None:
+    def command(self, action: str, video: bool = False, agenda: str = "") -> None:
         """Serialize browser controls and run blocking work in the background."""
+        if not isinstance(agenda, str) or len(agenda) > 6000:
+            raise ValueError("Die Agenda darf höchstens 6000 Zeichen enthalten.")
+        agenda.encode("utf-8")
         with self.lock:
             if action == "stop" and self.phase == "recording":
                 self.cancel.set()
@@ -184,7 +187,7 @@ class Recorder:
             else:
                 raise ValueError("Ungültige Aktion")
             self.message = ""
-            self.thread = threading.Thread(target=target)
+            self.thread = threading.Thread(target=target, args=(agenda.strip(),) if action == "start" else ())
             self.thread.start()
 
     def _deliver(self) -> None:
@@ -206,7 +209,7 @@ class Recorder:
             self.message = f"{note}Export fehlgeschlagen. Verbindung prüfen und Export wiederholen. {exc}"
             self.phase = "retry"
 
-    def _record(self) -> None:
+    def _record(self, agenda: str) -> None:
         episode = uuid.uuid4().hex
         self.folder = None
         try:
@@ -217,7 +220,7 @@ class Recorder:
             marker.write_text(json.dumps({"id": episode}))
             self.folder = folder
             try:
-                reply = self.link.control("start-video" if self.video else "start", episode)
+                reply = self.link.control("start-video" if self.video else "start", episode, agenda)
             except (subprocess.TimeoutExpired, ConnectionError, json.JSONDecodeError):
                 # If only the acknowledgement was lost, reattach to this exact take.
                 reply = self.link.control("heartbeat", episode)
@@ -227,6 +230,7 @@ class Recorder:
             self.phase = "error"
             return
         self.started = time.monotonic() - reply["elapsed"]
+        self.message = "Agenda übermittelt." if agenda else ""
         self.phase = "recording"
         last_contact = time.monotonic()
         while not self.cancel.wait(10):

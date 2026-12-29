@@ -15,7 +15,7 @@ from pathlib import Path
 
 PACKAGE = "reachy_mini_conversation_app"
 APP = "reachy_podcast_mode"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 
 def instrument(source: str) -> str:
@@ -107,6 +107,25 @@ def build_wheel(package: Path, modules: dict[str, str], directory: Path) -> Path
         "            from reachy_podcast_mode.podcast import startup_page\n"
         '            self.settings_app.add_api_route("/", startup_page, methods=["GET", "HEAD"], include_in_schema=False)',
     )
+    factory = "from reachy_mini_conversation_app.huggingface_realtime import HuggingFaceRealtimeHandler"
+    supports_agenda = (
+        factory in main
+        and "async def _refresh_instructions(" in console
+        and "        self.handler = handler\n" in console
+        and "agenda" in modules
+    )
+    if supports_agenda:
+        main = main.replace(factory, "from reachy_podcast_mode.podcast_agenda import PodcastHandler")
+        main = main.replace("return HuggingFaceRealtimeHandler(", "return PodcastHandler(")
+        if "return PodcastHandler(" not in main:
+            raise ValueError("Unrecognized conversation handler factory")
+        console = console.replace(
+            "        self.handler = handler\n",
+            "        self.handler = handler\n"
+            "        handler.read_agenda = lambda: self._podcast.agenda\n"
+            "        self._podcast.refresh = self._refresh_instructions\n",
+            1,
+        )
     info = f"{APP}-{VERSION}.dist-info"
     files = {
         f"{APP}/__init__.py": '"""Reachy Podcast Mode."""',
@@ -118,6 +137,8 @@ def build_wheel(package: Path, modules: dict[str, str], directory: Path) -> Path
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: reachy-podcast-mode\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": f"[reachy_mini_apps]\n{APP} = {APP}.main:ReachyMiniConversationApp\n",
     }
+    if supports_agenda:
+        files[f"{APP}/podcast_agenda.py"] = modules["agenda"]
     wheel = directory / f"{APP}-{VERSION}-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         records = []

@@ -9,6 +9,7 @@ import shutil
 import hashlib
 import subprocess
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import numpy as np
 import pytest
@@ -18,6 +19,8 @@ from studio.remote import control
 from studio.install import build_wheel
 from studio.recorder import Recorder, finish
 from reachy_mini_conversation_app.podcast import PodcastTap
+from reachy_mini_conversation_app.podcast_agenda import PodcastHandler
+from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
 
 
 def test_recording_preserves_pauses_and_interruptions(tmp_path: Path) -> None:
@@ -307,5 +310,63 @@ def test_dashboard_install_initializes_private_recording_directory(tmp_path: Pat
         if os.name == "posix":
             assert root.stat().st_mode & 0o077 == 0
         assert not list(root.iterdir())
+    finally:
+        tap.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac SSH transport uses POSIX shell commands")
+def test_agenda_is_scoped_to_one_take(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pass Unicode notes through stdin, reconnect and restore the active personality at stop."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / ".local/share/reachy-podcast"
+    link = Link("unused")
+    link.ssh = ["sh", "-c"]
+    episode = "3" * 32
+    brief = "Über Roboter 🤖\n" + "1. Was überrascht dich?\n" * 100 + "$(false)"
+    tap = PodcastTap(root)
+    handler = PodcastHandler(ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock()))
+    handler.connection = MagicMock()
+    update = AsyncMock()
+    handler.connection.session.update = update
+    handler.read_agenda = lambda: tap.agenda
+    tap.refresh = handler.refresh_instructions
+    original = handler._get_session_config([])["instructions"]
+    tap.open()
+    try:
+        link.control("start", episode, brief)
+        first = update.await_args.kwargs["session"]["instructions"]
+        assert first.startswith(original) and first.endswith(brief)
+        assert handler._get_session_config([])["instructions"] == first
+        assert not (root / episode / "agenda").exists()
+        tap.push(np.ones(400, np.float32), 16000)
+        time.sleep(0.06)
+        report = link.control("stop", episode)
+        assert not report["error"] and not report.get("agenda_warning")
+        assert update.await_args.kwargs["session"]["instructions"] == original
+        assert handler._get_session_config([])["instructions"] == original
+        assert tap.agenda == ""
+        assert all(brief.encode() not in item.read_bytes() for item in (root / episode).iterdir())
+        link.control("clean", episode)
+    finally:
+        tap.close()
+    assert not list(root.iterdir())
+
+
+def test_agenda_requires_live_session(tmp_path: Path) -> None:
+    """Refuse an unsupported or disconnected session before recording any audio."""
+    episode = "4" * 32
+    with pytest.raises(RuntimeError, match="1.1.0"):
+        control(tmp_path, "start", episode, "outline")
+    tap = PodcastTap(tmp_path)
+    tap.refresh = AsyncMock(return_value=False)
+    tap.open()
+    try:
+        with pytest.raises(RuntimeError, match="Agenda nicht übernommen"):
+            control(tmp_path, "start", episode, "outline")
+        assert not (tmp_path / "active").exists()
+        assert not (tmp_path / episode).exists()
+        assert tap.agenda == ""
+        with pytest.raises(ValueError, match="6000"):
+            control(tmp_path, "start", episode, "a" * 6001)
     finally:
         tap.close()

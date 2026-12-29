@@ -60,12 +60,12 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size < 1024:
+                if not 0 < size <= 73728:
                     raise ValueError("Invalid request")
                 request = json.loads(self.rfile.read(size))
                 if not isinstance(request, dict):
                     raise ValueError("Invalid request")
-                recorder.command(request["action"], request.get("video") is True)
+                recorder.command(request["action"], request.get("video") is True, request.get("agenda", ""))
                 self.reply(b"{}")
             except (KeyError, TypeError, ValueError, RuntimeError) as exc:
                 self.reply(json.dumps({"error": str(exc)}).encode(), status=400)
