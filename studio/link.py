@@ -4,7 +4,9 @@ import os
 import re
 import json
 import shlex
+import socket
 import hashlib
+import ipaddress
 import subprocess
 from pathlib import Path
 
@@ -29,6 +31,25 @@ class Link:
         ]
         self.remote = (STUDIO / "remote.py").read_text()
 
+    def dashboard_origins(self) -> list[str]:
+        """Restrict embedding to the configured robot's conversation port."""
+        result = subprocess.run(
+            ["ssh", "-G", "--", self.ssh[-1]],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        host = next((line[9:] for line in result.stdout.splitlines() if line.startswith("hostname ")), "")
+        if not host or not re.fullmatch(r"[a-zA-Z0-9.:-]+", host):
+            return []
+        names = {host.lower()} if ":" not in host else set()
+        for address in socket.getaddrinfo(host, 7860, type=socket.SOCK_STREAM):
+            ip = ipaddress.ip_address(address[4][0])
+            names.add(f"[{ip}]" if ip.version == 6 else str(ip))
+        return [f"http://{name}:7860" for name in sorted(names)]
+
     def install(self, action: str, package: str | None) -> None:
         """Send just the installer and the capture module."""
         script = (STUDIO / "install.py").read_text()
@@ -43,6 +64,7 @@ class Link:
                     "podcast": module.read_text(),
                     "camera": module.with_name("podcast_camera.py").read_text(),
                     "agenda": module.with_name("podcast_agenda.py").read_text(),
+                    "desktop": (STUDIO / "desktop.html").read_text(),
                 }
             ).encode(),
             check=True,

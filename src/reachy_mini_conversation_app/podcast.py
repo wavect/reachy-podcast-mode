@@ -31,6 +31,17 @@ logger = logging.getLogger(__name__)
 _HEADER = struct.Struct("<4sI4s4sIHHIIHH4sI")
 
 
+def dashboard_page(index_file: Path) -> HTMLResponse:
+    """Add the studio to the shared conversation shell without modifying the installed app."""
+    shell = index_file.read_text(encoding="utf-8")
+    actions = '<div class="app-shell__actions">'
+    panel = Path(__file__).with_name("desktop.html").read_text(encoding="utf-8")
+    if actions not in shell:
+        logger.warning("Conversation header changed, placing studio before the main view")
+        actions = "<body>"
+    return HTMLResponse(shell.replace(actions, actions + panel, 1), headers={"Cache-Control": "no-store"})
+
+
 async def startup_page() -> HTMLResponse:
     """Let early dashboard requests retry the same URL until the conversation UI takes over."""
     return HTMLResponse(

@@ -4,6 +4,7 @@ import sys
 import json
 import logging
 import argparse
+import subprocess
 import webbrowser
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -13,7 +14,7 @@ from .recorder import Recorder, finish
 
 
 def serve(recorder: Recorder, port: int, browser: bool) -> None:
-    """Restrict the controller to same-origin requests on IPv4 loopback."""
+    """Serve the local controller and allow its embedded view only on the configured robot."""
     origin = f"http://127.0.0.1:{port}"
 
     class Handler(BaseHTTPRequestHandler):
@@ -22,9 +23,15 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
             self.send_header("Content-Type", kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            ancestors = "'none'"
+            if self.path == "/embedded" and status == 200:
+                try:
+                    ancestors = " ".join(recorder.link.dashboard_origins()) or ancestors
+                except (OSError, subprocess.SubprocessError) as exc:
+                    logging.warning("Could not resolve Reachy dashboard for embedding: %s", exc)
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'",
+                f"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors {ancestors}",
             )
             self.end_headers()
             self.wfile.write(body)
@@ -32,7 +39,7 @@ def serve(recorder: Recorder, port: int, browser: bool) -> None:
         def do_GET(self) -> None:
             if self.headers.get("Host") != origin[7:]:
                 self.send_error(403)
-            elif self.path == "/":
+            elif self.path in ("/", "/embedded"):
                 self.reply((STUDIO / "index.html").read_bytes(), "text/html")
             elif self.path == "/status":
                 self.reply(

@@ -15,7 +15,7 @@ from pathlib import Path
 
 PACKAGE = "reachy_mini_conversation_app"
 APP = "reachy_podcast_mode"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 def instrument(source: str) -> str:
@@ -126,12 +126,22 @@ def build_wheel(package: Path, modules: dict[str, str], directory: Path) -> Path
             "        self._podcast.refresh = self._refresh_instructions\n",
             1,
         )
+    root = "def _root() -> FileResponse:\n            return FileResponse(str(index_file))"
+    if console.count(root) != 1:
+        raise ValueError("Unrecognized Conversation App dashboard route")
+    console = console.replace(
+        root,
+        "def _root() -> Response:\n"
+        "            from reachy_podcast_mode.podcast import dashboard_page\n"
+        "            return dashboard_page(index_file)",
+    )
     info = f"{APP}-{VERSION}.dist-info"
     files = {
         f"{APP}/__init__.py": '"""Reachy Podcast Mode."""',
         f"{APP}/main.py": main,
         f"{APP}/console.py": console,
         f"{APP}/podcast.py": modules["podcast"],
+        f"{APP}/desktop.html": modules["desktop"],
         f"{APP}/podcast_camera.py": modules["camera"],
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {APP}\nVersion: {VERSION}\nRequires-Dist: reachy-mini-conversation-app\n",
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: reachy-podcast-mode\nRoot-Is-Purelib: true\nTag: py3-none-any\n",

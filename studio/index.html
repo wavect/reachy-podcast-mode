@@ -32,6 +32,11 @@ body:is([data-phase=error],[data-phase=warning],[data-phase=retry]) p{color:#ad3
 textarea{display:block;width:100%;margin:10px 0 6px;padding:12px 14px;resize:vertical;min-height:84px;border:1px solid #aeb8b0;border-radius:10px;background:#fffefa;color:inherit;font:inherit;font-size:15px}
 textarea:focus{outline:2px solid #27624c;outline-offset:2px}textarea:disabled{background:#eeefe9;opacity:1}
 #agenda-hint{font-size:13px;color:#526058}
+html.embedded{background:#faf9f4}
+.embedded main{width:100%;margin:0}.embedded header{display:none}.embedded .deck{padding:16px;border:0;border-radius:0;box-shadow:none}
+.embedded .display{padding:14px 18px}.embedded #timer{font-size:clamp(38px,10vw,62px)}
+.embedded .track{padding:12px 0}.embedded .control{margin-top:16px}.embedded footer{margin:0 16px 16px}
+@media(max-width:400px){.agenda label{flex-wrap:wrap;justify-content:start;gap:4px 12px}.agenda small{margin-left:0}}
 </style>
 <main>
 <header><div class="brand">
@@ -58,6 +63,11 @@ textarea:focus{outline:2px solid #27624c;outline-offset:2px}textarea:disabled{ba
 <footer>Speicherort<code id="folder"></code></footer>
 </main>
 <script>
+if(location.pathname==='/embedded'){
+  document.documentElement.classList.add('embedded')
+  // Only announce readiness. The parent never gets episode data or control access.
+  if(window.parent!==window)window.parent.postMessage('reachy-studio-ready','*')
+}
 const el=id=>document.getElementById(id), video=el('video'), button=el('action')
 const names={idle:'Bereit',connecting:'Verbinde …',recording:'Aufnahme',exporting:'Export läuft',retry:'Export offen',done:'Gespeichert',warning:'Bitte prüfen',error:'Fehler'}
 const agenda=el('agenda')

@@ -1,0 +1,71 @@
+<button type="button" class="app-shell__icon-btn app-shell__tools" id="podcast-open"
+        aria-haspopup="dialog" aria-controls="podcast-panel" title="Podcast Studio">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+    <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>
+  </svg>
+  Podcast<span>Studio</span>
+</button>
+<dialog id="podcast-panel" aria-labelledby="podcast-heading" lang="de">
+  <div class="podcast-heading">
+    <strong id="podcast-heading">Podcast Studio</strong>
+    <button type="button" class="app-shell__icon-btn" id="podcast-close" aria-label="Schließen" autofocus>×</button>
+  </div>
+  <div id="podcast-help" role="status">
+    <p id="podcast-connecting">Verbinde mit dem Mac …</p>
+    <div id="podcast-offline" hidden>
+      <strong>Mac-Helfer starten</strong>
+      <p>Öffne auf diesem Mac im <a href="https://github.com/wavect/reachy-podcast-mode#first-time-setup" target="_blank" rel="noopener noreferrer">Projektordner</a> die Datei <b>02 - Podcast Studio.command</b>. Lass das Terminal bis zum Ende des Exports geöffnet.</p>
+      <button type="button" id="podcast-retry">Erneut verbinden</button>
+      <p>Falls die Einbettung blockiert wird, öffne <a href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">127.0.0.1:8765</a> im Browser auf dem Mac.</p>
+    </div>
+  </div>
+  <iframe id="podcast-studio" title="Podcast Studio auf diesem Mac" referrerpolicy="no-referrer" hidden></iframe>
+</dialog>
+<style>
+#podcast-open{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--border));background:var(--accent-soft)}
+#podcast-open span{margin-left:-3px}
+#podcast-panel{width:min(650px,96vw);max-width:96vw;max-height:96vh;max-height:96dvh;padding:0;overflow:hidden;border:1px solid var(--border-strong);border-radius:var(--radius-lg);background:var(--bg);color:var(--text);box-shadow:var(--shadow-lg)}
+#podcast-panel::backdrop{background:rgba(0,0,0,.62)}
+#podcast-panel .podcast-heading{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--border)}
+#podcast-close{font-size:24px}
+#podcast-help{padding:22px;max-height:calc(96vh - 60px);overflow:auto;font-size:15px;line-height:1.55}
+#podcast-help a{color:var(--accent)}
+#podcast-retry{padding:10px 16px;background:var(--accent);border:none;border-radius:var(--radius);color:#171717;font-size:15px;font-weight:600;cursor:pointer}
+#podcast-studio:not([hidden]){display:block;width:100%;height:min(740px,calc(96vh - 60px));height:min(740px,calc(96dvh - 60px));border:0}
+@media(max-width:590px){.app-shell__brand-text{display:none}#podcast-open span{display:none}}
+@media(max-width:450px){.app-shell__header{padding-inline:8px;gap:4px}.app-shell__actions,.app-shell__lead{gap:4px}.app-shell__actions [data-action="open-tools"]{width:38px;padding:0}.app-shell__actions [data-action="open-tools"] span{display:none}#podcast-open{padding:0 9px}}
+@media(max-width:370px){#podcast-open svg,.app-shell__brand-mark{display:none}.app-shell__brand{padding:0}}
+</style>
+<script>
+(() => {
+  const panel = document.getElementById('podcast-panel');
+  const studio = document.getElementById('podcast-studio');
+  const help = document.getElementById('podcast-help');
+  const connecting = document.getElementById('podcast-connecting');
+  const offline = document.getElementById('podcast-offline');
+  const origin = 'http://127.0.0.1:8765';
+  let timer;
+  function connect() {
+    clearTimeout(timer);
+    offline.hidden = true;
+    connecting.hidden = false;
+    studio.src = origin + '/embedded';
+    timer = setTimeout(() => {
+      connecting.hidden = true;
+      offline.hidden = false;
+    }, 3500);
+  }
+  window.addEventListener('message', event => {
+    if (event.origin !== origin || event.source !== studio.contentWindow || event.data !== 'reachy-studio-ready') return;
+    clearTimeout(timer);
+    help.hidden = true;
+    studio.hidden = false;
+  });
+  document.getElementById('podcast-open').onclick = () => {
+    panel.showModal();
+    if (studio.hidden) connect();
+  };
+  document.getElementById('podcast-close').onclick = () => panel.close();
+  document.getElementById('podcast-retry').onclick = connect;
+})();
+</script>

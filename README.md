@@ -20,19 +20,23 @@ Record Reachy Mini Wireless’s digital voice as an editing track, with the paus
 
 ## Record an episode
 
-If `reachy_podcast_mode` is already installed and your Mac is set up, **start with launcher 02**. You can skip the installer.
+**In Reachy Mini Control**, start `reachy_podcast_mode` and click **Podcast Studio** next to **Tools** in the right-hand panel. On narrow screens the button reads **Podcast**. This shortcut requires Podcast Mode 1.2.0 or later and the matching Mac controller.
 
 1. In the robot dashboard, stop the official Conversation App if it is running. Start **reachy_podcast_mode**. The dashboard briefly shows **Starting Reachy Podcast Mode…** and opens the Conversation interface automatically. Confirm that Reachy responds with the expected personality. Starting the app alone does not start a take.
-2. On the Mac, open **02 - Podcast Studio.command**. The controls open at [127.0.0.1:8765](http://127.0.0.1:8765). Keep the Terminal window open and the Mac awake on the same network through export.
+2. Launch **02 - Podcast Studio.command** once on the same Mac. It handles SSH, file verification and saving to disk. Keep Terminal open and the Mac awake through export. Open **Podcast Studio** in the conversation panel. If you opened the panel first, click **Erneut verbinden** after launching the helper. You can also use [127.0.0.1:8765](http://127.0.0.1:8765) in a browser.
 3. Optionally paste your [episode agenda](#episode-agenda) into **Agenda der Folge**. For optional video, enable the camera in the conversation settings and tick **Video mitaufnehmen** in Studio. Leave it unchecked for audio only.
 4. Click **Aufnahme starten** and wait for **Aufnahme**. Start your separate recording and have Reachy say a short phrase you can use to align the tracks in your editor.
 5. Click **Stoppen und exportieren** while the robot app is still running. Wait for **Gespeichert** before closing Studio. Open the folder shown under **Speicherort**. Each take gets its own dated folder in `Episodes` beside the repository.
+
+Closing the panel leaves a running recording and your agenda draft in place. Reopen it to stop and export. If the button is missing, check that the running app is named `reachy_podcast_mode` and reopen the dashboard after an update.
+
+The controller listens on the Mac’s loopback interface. Its embedded view allows the configured SSH destination on port 7860. If the dashboard uses a different address, the helper is running on a custom port or your browser blocks embedding, open Studio directly on the Mac.
 
 Before a long session, try a short take with two replies and a pause. Check the WAV, any requested video and the timing against your main recording. Keep Reachy’s speaker low enough to limit bleed into your microphone.
 
 ## Episode agenda
 
-With Podcast Mode **1.1.0** and the matching Mac controller, paste up to 6,000 characters in **Agenda der Folge** before you start. Use one topic or question per line. For example,
+With Podcast Mode **1.1.0 or later** and the matching Mac controller, paste up to 6,000 characters in **Agenda der Folge** before you start. Use one topic or question per line. For example,
 
 > 1. Start by asking what went wrong in our first recording.
 > 2. Ask for a concrete example of what we changed.
